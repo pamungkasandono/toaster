@@ -202,3 +202,33 @@ func TestRunServeValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestRunHelpOutput(t *testing.T) {
+	cases := []struct {
+		name      string
+		args      []string
+		useStdout bool
+		want      string
+	}{
+		{name: "top-level -h", args: []string{"-h"}, useStdout: true, want: "Quick start"},
+		{name: "serve -h", args: []string{"serve", "-h"}, want: "Examples:"},
+		{name: "emit -h", args: []string{"emit", "-h"}, want: "Examples:"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var outBuf, errBuf bytes.Buffer
+			code := run(tc.args, strings.NewReader(""), &outBuf, &errBuf)
+			if code != 0 {
+				t.Fatalf("exit code = %d, want 0", code)
+			}
+			got := errBuf.String()
+			if tc.useStdout {
+				got = outBuf.String()
+			}
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("help output missing %q:\n%s", tc.want, got)
+			}
+		})
+	}
+}
