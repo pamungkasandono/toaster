@@ -299,3 +299,63 @@ func TestFormatMessagesRawHTML(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveMediaTypeAndBuildQueuedMessages(t *testing.T) {
+	t.Run("media type auto detection and override", func(t *testing.T) {
+		cases := []struct {
+			file     string
+			explicit string
+			want     string
+		}{
+			{file: "cam.JPG", want: "photo"},
+			{file: "snap.png", want: "photo"},
+			{file: "clip.mp4", want: "video"},
+			{file: "report.pdf", want: "document"},
+			{file: "cam.jpg", explicit: "document", want: "document"},
+		}
+		for _, tc := range cases {
+			got, err := ResolveMediaType(tc.file, tc.explicit)
+			if err != nil {
+				t.Fatalf("ResolveMediaType(%q, %q) unexpected error: %v", tc.file, tc.explicit, err)
+			}
+			if got != tc.want {
+				t.Errorf("ResolveMediaType(%q, %q) = %q, want %q", tc.file, tc.explicit, got, tc.want)
+			}
+		}
+
+		if _, err := ResolveMediaType("a.jpg", "audio"); err == nil {
+			t.Fatal("expected error for invalid media_type")
+		}
+	})
+
+	t.Run("file without caption", func(t *testing.T) {
+		msgs, err := BuildQueuedMessages(Event{File: "/tmp/a.png"}, "-1001")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(msgs) != 1 || msgs[0].FilePath != "/tmp/a.png" || msgs[0].MediaType != "photo" || msgs[0].Text != "" {
+			t.Fatalf("unexpected msgs: %+v", msgs)
+		}
+	})
+
+	t.Run("file with short caption fits in single message", func(t *testing.T) {
+		msgs, err := BuildQueuedMessages(Event{File: "/tmp/a.mp4", Title: "CCTV", Summary: "Motion"}, "-1001")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(msgs) != 1 || msgs[0].MediaType != "video" || !strings.Contains(msgs[0].Text, "Motion") {
+			t.Fatalf("unexpected msgs: %+v", msgs)
+		}
+	})
+
+	t.Run("file with long single text falls back to file + sendMessage", func(t *testing.T) {
+		longSummary := strings.Repeat("a", 1200)
+		msgs, err := BuildQueuedMessages(Event{File: "/tmp/a.log", Title: "Log", Summary: longSummary}, "-1001")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(msgs) != 2 || msgs[0].Text != "" || msgs[0].FilePath != "/tmp/a.log" || msgs[1].FilePath != "" {
+			t.Fatalf("expected file + follow-up text message, got: %+v", msgs)
+		}
+	})
+}

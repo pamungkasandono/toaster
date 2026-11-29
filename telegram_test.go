@@ -194,6 +194,60 @@ func TestTelegramSenderSuccess(t *testing.T) {
 	}
 }
 
+func TestTelegramSenderSendMedia(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "snap.png")
+	if err := os.WriteFile(imgPath, []byte("PNGDATA"), 0o600); err != nil {
+		t.Fatalf("write temp image: %v", err)
+	}
+
+	var gotPath, gotChatID, gotParseMode, gotCaption, gotFilename, gotFileBody string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Errorf("ParseMultipartForm: %v", err)
+		}
+		gotChatID = r.FormValue("chat_id")
+		gotParseMode = r.FormValue("parse_mode")
+		gotCaption = r.FormValue("caption")
+
+		file, hdr, err := r.FormFile("photo")
+		if err != nil {
+			t.Errorf("FormFile(photo): %v", err)
+		}
+		if err == nil {
+			gotFilename = hdr.Filename
+			buf := make([]byte, 64)
+			n, _ := file.Read(buf)
+			gotFileBody = string(buf[:n])
+			_ = file.Close()
+		}
+
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer ts.Close()
+
+	sender := &TelegramSender{
+		BaseURL:  ts.URL,
+		BotToken: "123:ABC",
+		Client:   ts.Client(),
+	}
+	err := sender.SendMedia(context.Background(), "-100555", imgPath, "photo", "<b>CCTV</b>")
+	if err != nil {
+		t.Fatalf("SendMedia unexpected error: %v", err)
+	}
+	if gotPath != "/bot123:ABC/sendPhoto" {
+		t.Errorf("path = %q, want /bot123:ABC/sendPhoto", gotPath)
+	}
+	if gotChatID != "-100555" || gotParseMode != "HTML" || gotCaption != "<b>CCTV</b>" {
+		t.Errorf("unexpected fields: chat_id=%q parse_mode=%q caption=%q", gotChatID, gotParseMode, gotCaption)
+	}
+	if gotFilename != "snap.png" || gotFileBody != "PNGDATA" {
+		t.Errorf("file = (%q, %q), want (snap.png, PNGDATA)", gotFilename, gotFileBody)
+	}
+}
+
 func TestTelegramSenderRetry429(t *testing.T) {
 	var attempts atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -319,9 +373,9 @@ func TestDispatcherEnqueueDrainAndRateLimit(t *testing.T) {
 	var sent []string
 	var times []time.Time
 
-	d := NewDispatcher(func(_ context.Context, _, msg string) error {
+	d := NewDispatcher(func(_ context.Context, msg queuedMessage) error {
 		mu.Lock()
-		sent = append(sent, msg)
+		sent = append(sent, msg.Text)
 		times = append(times, time.Now())
 		mu.Unlock()
 		return nil
@@ -332,7 +386,7 @@ func TestDispatcherEnqueueDrainAndRateLimit(t *testing.T) {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			if err := d.Enqueue("", []string{"a", "b"}); err != nil {
+			if err := d.Enqueue([]queuedMessage{{Text: "a"}, {Text: "b"}}); err != nil {
 				t.Errorf("goroutine %d Enqueue error: %v", id, err)
 			}
 		}(g)
@@ -363,7 +417,7 @@ func TestDispatcherEnqueueDrainAndRateLimit(t *testing.T) {
 func TestDispatcherQueueFullAndClosed(t *testing.T) {
 	block := make(chan struct{})
 	started := make(chan struct{})
-	d := NewDispatcher(func(ctx context.Context, _, _ string) error {
+	d := NewDispatcher(func(ctx context.Context, _ queuedMessage) error {
 		select {
 		case <-started:
 		default:
@@ -377,18 +431,18 @@ func TestDispatcherQueueFullAndClosed(t *testing.T) {
 		return nil
 	}, 2, 0, func(string, ...any) {})
 
-	if err := d.Enqueue("", []string{"first"}); err != nil {
+	if err := d.Enqueue([]queuedMessage{{Text: "first"}}); err != nil {
 		t.Fatalf("first Enqueue failed: %v", err)
 	}
 	<-started
 
 	// Fill remaining capacity of 2
-	if err := d.Enqueue("", []string{"second", "third"}); err != nil {
+	if err := d.Enqueue([]queuedMessage{{Text: "second"}, {Text: "third"}}); err != nil {
 		t.Fatalf("filling queue failed: %v", err)
 	}
 
 	// Queue has 2 items; batch of 2 must fail atomically
-	if err := d.Enqueue("", []string{"x", "y"}); !errors.Is(err, ErrQueueFull) {
+	if err := d.Enqueue([]queuedMessage{{Text: "x"}, {Text: "y"}}); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("error = %v, want ErrQueueFull", err)
 	}
 
@@ -399,20 +453,20 @@ func TestDispatcherQueueFullAndClosed(t *testing.T) {
 		t.Fatalf("Close failed: %v", err)
 	}
 
-	if err := d.Enqueue("", []string{"after-close"}); !errors.Is(err, ErrDispatcherClosed) {
+	if err := d.Enqueue([]queuedMessage{{Text: "after-close"}}); !errors.Is(err, ErrDispatcherClosed) {
 		t.Fatalf("error = %v, want ErrDispatcherClosed", err)
 	}
 }
 
 func TestDispatcherCloseTimeout(t *testing.T) {
 	started := make(chan struct{})
-	d := NewDispatcher(func(ctx context.Context, _, _ string) error {
+	d := NewDispatcher(func(ctx context.Context, _ queuedMessage) error {
 		close(started)
 		<-ctx.Done()
 		return ctx.Err()
 	}, 4, 0, func(string, ...any) {})
 
-	if err := d.Enqueue("", []string{"hang"}); err != nil {
+	if err := d.Enqueue([]queuedMessage{{Text: "hang"}}); err != nil {
 		t.Fatalf("Enqueue failed: %v", err)
 	}
 	<-started

@@ -89,7 +89,7 @@ func TestHandlerNotifyResponses(t *testing.T) {
 	t.Run("429 queue full and 503 closed", func(t *testing.T) {
 		started := make(chan struct{})
 		release := make(chan struct{})
-		d := NewDispatcher(func(ctx context.Context, _, _ string) error {
+		d := NewDispatcher(func(ctx context.Context, _ queuedMessage) error {
 			select {
 			case <-started:
 			default:
@@ -144,6 +144,25 @@ func TestHandlerNotifyResponses(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("400 missing or directory file", func(t *testing.T) {
+		d := NewDispatcher(nil, 4, 0, func(string, ...any) {})
+		defer func() { _ = d.Close(context.Background()) }()
+		h := NewHandler(d, "-1001", nil)
+
+		dir := t.TempDir()
+		for _, payload := range []string{
+			fmt.Sprintf(`{"file":%q}`, filepath.Join(dir, "missing.jpg")),
+			fmt.Sprintf(`{"file":%q}`, dir),
+		} {
+			req := httptest.NewRequest(http.MethodPost, "/notify", strings.NewReader(payload))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("payload %s: status = %d, want 400", payload, rec.Code)
+			}
 		}
 	})
 }

@@ -16,7 +16,10 @@ import (
 	"time"
 )
 
-const maxNotifyBodyBytes = 64 << 10
+const (
+	maxNotifyBodyBytes   = 64 << 10
+	maxTelegramFileBytes = 50 << 20
+)
 
 // NewHandler creates the HTTP router for /healthz and /notify.
 func NewHandler(d *Dispatcher, defaultChatID string, targets map[string]string) http.Handler {
@@ -52,13 +55,18 @@ func handleNotify(w http.ResponseWriter, r *http.Request, d *Dispatcher, default
 		return
 	}
 
-	msgs, err := FormatMessages(ev)
+	if err := validateNotifyFile(ev.File); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	msgs, err := BuildQueuedMessages(ev, chatID)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	if err := d.Enqueue(chatID, msgs); err != nil {
+	if err := d.Enqueue(msgs); err != nil {
 		writeEnqueueError(w, err)
 		return
 	}
@@ -79,6 +87,24 @@ func resolveTargetChatID(target, defaultChatID string, targets map[string]string
 		return "", fmt.Errorf("unknown target %q", key)
 	}
 	return chatID, nil
+}
+
+func validateNotifyFile(path string) error {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return nil
+	}
+	info, err := os.Stat(trimmed)
+	if err != nil {
+		return fmt.Errorf("invalid file %q: %w", trimmed, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("file %q must be a regular file", trimmed)
+	}
+	if info.Size() > maxTelegramFileBytes {
+		return fmt.Errorf("file %q exceeds %d MiB Telegram limit", trimmed, maxTelegramFileBytes>>20)
+	}
+	return nil
 }
 
 func decodeNotifyEvent(w http.ResponseWriter, r *http.Request) (Event, int, error) {
@@ -274,7 +300,7 @@ func validateServeConfig(cfg serveConfig) error {
 	return nil
 }
 
-func buildSendConfig(cfg serveConfig, stdout io.Writer) (func(context.Context, string, string) error, string, map[string]string, error) {
+func buildSendConfig(cfg serveConfig, stdout io.Writer) (func(context.Context, queuedMessage) error, string, map[string]string, error) {
 	if cfg.DryRun {
 		targets, err := ParseChatTargets(os.Getenv("CHAT_TARGETS"))
 		if err != nil {
@@ -295,7 +321,7 @@ func buildSendConfig(cfg serveConfig, stdout io.Writer) (func(context.Context, s
 		BotToken: token,
 		ChatID:   chatID,
 	}
-	return sender.SendTo, chatID, targets, nil
+	return sender.SendQueued, chatID, targets, nil
 }
 
 func openServeListeners(cfg serveConfig) ([]net.Listener, string, error) {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -117,6 +118,22 @@ func TestRunEmitModes(t *testing.T) {
 		t.Fatalf("-target emit exit = %d (stderr=%s)", code, stderr.String())
 	}
 
+	// 6. -file attachment mode (file-only and file + caption)
+	imgPath := filepath.Join(t.TempDir(), "snap.png")
+	if err := os.WriteFile(imgPath, []byte("PNG"), 0o600); err != nil {
+		t.Fatalf("write temp image: %v", err)
+	}
+	code = run([]string{
+		"emit",
+		"-socket", sockPath,
+		"-target", "group-cctv",
+		"-file", imgPath,
+		"-title", "Snapshot CCTV",
+	}, strings.NewReader(""), &bytes.Buffer{}, &stderr)
+	if code != 0 {
+		t.Fatalf("-file emit exit = %d (stderr=%s)", code, stderr.String())
+	}
+
 	cancel()
 	if err := <-serveDone; err != nil {
 		t.Fatalf("serveWithContext failed: %v", err)
@@ -134,6 +151,8 @@ func TestRunEmitModes(t *testing.T) {
 		"🚨 Shell spawn",
 		"[chat_id=-100777]",
 		"Motion detected",
+		"type=photo",
+		"Snapshot CCTV",
 	}
 	for _, w := range wants {
 		if !strings.Contains(out, w) {
@@ -175,6 +194,14 @@ func TestRunEmitValidation(t *testing.T) {
 		{
 			name: "invalid endpoint scheme",
 			args: []string{"emit", "-endpoint", "ftp://localhost/notify", "-title", "x"},
+		},
+		{
+			name: "missing attachment file",
+			args: []string{"emit", "-file", "/nonexistent/path/to/file.jpg"},
+		},
+		{
+			name: "media-type without file",
+			args: []string{"emit", "-media-type", "photo", "-title", "x"},
 		},
 	}
 

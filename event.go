@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,6 +14,7 @@ const (
 	maxSectionBytes  = 3000
 	maxCombinedRunes = 3900
 	maxMessageRunes  = 4000
+	maxCaptionRunes  = 1024
 )
 
 // Event represents a telemetry notification payload accepted by /notify and emit.
@@ -27,6 +29,8 @@ type Event struct {
 	Stats     string    `json:"stats,omitempty"`
 	Sections  []Section `json:"sections,omitempty"`
 	RawHTML   string    `json:"raw_html,omitempty"`
+	File      string    `json:"file,omitempty"`
+	MediaType string    `json:"media_type,omitempty"`
 	Timestamp time.Time `json:"timestamp,omitempty"`
 }
 
@@ -47,7 +51,7 @@ func FormatMessages(ev Event) ([]string, error) {
 
 	title := strings.TrimSpace(ev.Title)
 	if title == "" {
-		return nil, errors.New("event title or raw_html is required")
+		return nil, errors.New("event title, raw_html, or file is required")
 	}
 
 	top := formatTop(ev, title)
@@ -70,6 +74,78 @@ func FormatMessages(ev Event) ([]string, error) {
 		msgs = append(msgs, splitText(secText, maxMessageRunes)...)
 	}
 	return msgs, nil
+}
+
+// ResolveMediaType determines the Telegram media type ("photo", "video", or "document") for filePath.
+func ResolveMediaType(filePath, explicit string) (string, error) {
+	mt := strings.ToLower(strings.TrimSpace(explicit))
+	switch mt {
+	case "", "auto":
+		return detectMediaTypeByExt(filePath), nil
+	case "photo", "video", "document":
+		return mt, nil
+	default:
+		return "", fmt.Errorf("invalid media_type %q: must be auto, photo, video, or document", explicit)
+	}
+}
+
+func detectMediaTypeByExt(filePath string) string {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(filePath))) {
+	case ".jpg", ".jpeg", ".png", ".webp":
+		return "photo"
+	case ".mp4", ".mov", ".mkv":
+		return "video"
+	default:
+		return "document"
+	}
+}
+
+// BuildQueuedMessages renders ev into one or more queuedMessage items for chatID.
+func BuildQueuedMessages(ev Event, chatID string) ([]queuedMessage, error) {
+	file := strings.TrimSpace(ev.File)
+	if file == "" {
+		if strings.TrimSpace(ev.MediaType) != "" {
+			return nil, errors.New("media_type requires file")
+		}
+		texts, err := FormatMessages(ev)
+		if err != nil {
+			return nil, err
+		}
+		return wrapTextMessages(chatID, texts), nil
+	}
+
+	mediaType, err := ResolveMediaType(file, ev.MediaType)
+	if err != nil {
+		return nil, err
+	}
+
+	hasText := strings.TrimSpace(ev.RawHTML) != "" || strings.TrimSpace(ev.Title) != ""
+	if !hasText {
+		return []queuedMessage{{ChatID: chatID, FilePath: file, MediaType: mediaType}}, nil
+	}
+
+	texts, err := FormatMessages(ev)
+	if err != nil {
+		return nil, err
+	}
+	if len(texts) == 1 && utf8.RuneCountInString(texts[0]) <= maxCaptionRunes {
+		return []queuedMessage{{ChatID: chatID, Text: texts[0], FilePath: file, MediaType: mediaType}}, nil
+	}
+	if len(texts) > 1 && utf8.RuneCountInString(texts[0]) <= maxCaptionRunes {
+		out := []queuedMessage{{ChatID: chatID, Text: texts[0], FilePath: file, MediaType: mediaType}}
+		return append(out, wrapTextMessages(chatID, texts[1:])...), nil
+	}
+
+	out := []queuedMessage{{ChatID: chatID, FilePath: file, MediaType: mediaType}}
+	return append(out, wrapTextMessages(chatID, texts)...), nil
+}
+
+func wrapTextMessages(chatID string, texts []string) []queuedMessage {
+	out := make([]queuedMessage, 0, len(texts))
+	for _, t := range texts {
+		out = append(out, queuedMessage{ChatID: chatID, Text: t})
+	}
+	return out
 }
 
 func severityIcon(severity, customIcon string) string {

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -150,6 +151,8 @@ func runEmit(args []string, stdin io.Reader, stderr io.Writer) error {
 	sectionTitle := fs.String("section-title", "", "Optional detail section heading (e.g. \"DETAIL\")")
 	sectionIcon := fs.String("section-icon", "📋", "Detail section icon (e.g. \"🚫\", \"🔑\")")
 	details := fs.String("details", "", "Newline-separated detail lines; >3 lines uses expandable quote (e.g. $'ip: 1.2.3.4\\njail: sshd')")
+	filePath := fs.String("file", "", "Optional local file path to attach via sendPhoto/sendVideo/sendDocument (e.g. /tmp/snap.jpg)")
+	mediaType := fs.String("media-type", "", "Media type override: auto, photo, video, document (e.g. document)")
 	detailsStdin := fs.Bool("details-stdin", false, "Read detail section lines from stdin, exclusive with -raw-html/-json (e.g. cat log.txt | ... -details-stdin)")
 	rawHTML := fs.Bool("raw-html", false, "Read raw Telegram HTML message from stdin, exclusive with -json/-details-stdin (e.g. printf '<b>Alert</b>' | ... -raw-html)")
 	jsonMode := fs.Bool("json", false, "Read full Event JSON payload from stdin, exclusive with -raw-html/-details-stdin (e.g. echo '{\"title\":\"OK\"}' | ... -json)")
@@ -165,6 +168,7 @@ func runEmit(args []string, stdin io.Reader, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "Examples:")
 		fmt.Fprintln(stderr, "  send-telemetry emit -socket /tmp/notify.sock -source cron -severity ok -title \"Backup OK\"")
 		fmt.Fprintln(stderr, "  send-telemetry emit -target group-cctv -source cctv -severity warn -title \"Motion detected\"")
+		fmt.Fprintln(stderr, "  send-telemetry emit -file /tmp/snap.jpg -target group-cctv -title \"Snapshot CCTV\"")
 		fmt.Fprintln(stderr, "  send-telemetry emit -endpoint http://127.0.0.1:9911 -source falco -severity critical -title \"Alert\"")
 		fmt.Fprintln(stderr, "  printf '<b>Raw HTML</b>' | send-telemetry emit -socket /tmp/notify.sock -raw-html")
 		fmt.Fprintln(stderr, "  echo '{\"title\":\"JSON Event\",\"severity\":\"warn\"}' | send-telemetry emit -socket /tmp/notify.sock -json")
@@ -195,6 +199,8 @@ func runEmit(args []string, stdin io.Reader, stderr io.Writer) error {
 		sectionTitle: *sectionTitle,
 		sectionIcon:  *sectionIcon,
 		details:      *details,
+		file:         *filePath,
+		mediaType:    *mediaType,
 		detailsStdin: *detailsStdin,
 		rawHTML:      *rawHTML,
 		jsonMode:     *jsonMode,
@@ -220,6 +226,8 @@ type emitOptions struct {
 	sectionTitle string
 	sectionIcon  string
 	details      string
+	file         string
+	mediaType    string
 	detailsStdin bool
 	rawHTML      bool
 	jsonMode     bool
@@ -250,6 +258,11 @@ func buildEmitPayload(stdin io.Reader, opts emitOptions) ([]byte, error) {
 		return data, nil
 	}
 
+	resolvedFile, err := resolveEmitFile(opts.file)
+	if err != nil {
+		return nil, err
+	}
+
 	if opts.rawHTML {
 		data, err := readLimited(stdin, maxNotifyBodyBytes)
 		if err != nil {
@@ -258,7 +271,11 @@ func buildEmitPayload(stdin io.Reader, opts emitOptions) ([]byte, error) {
 		if len(bytes.TrimSpace(data)) == 0 {
 			return nil, errors.New("empty HTML input on stdin")
 		}
-		return json.Marshal(Event{Target: opts.target, RawHTML: string(data)})
+		ev := Event{Target: opts.target, File: resolvedFile, MediaType: opts.mediaType, RawHTML: string(data)}
+		if _, err := BuildQueuedMessages(ev, "dry"); err != nil {
+			return nil, err
+		}
+		return json.Marshal(ev)
 	}
 
 	lines, err := resolveEmitLines(stdin, opts.details, opts.detailsStdin)
@@ -267,14 +284,16 @@ func buildEmitPayload(stdin io.Reader, opts emitOptions) ([]byte, error) {
 	}
 
 	ev := Event{
-		Target:   opts.target,
-		Source:   opts.source,
-		Severity: opts.severity,
-		Icon:     opts.icon,
-		Title:    opts.title,
-		Meta:     opts.meta,
-		Summary:  opts.summary,
-		Stats:    opts.stats,
+		Target:    opts.target,
+		Source:    opts.source,
+		Severity:  opts.severity,
+		Icon:      opts.icon,
+		Title:     opts.title,
+		Meta:      opts.meta,
+		Summary:   opts.summary,
+		Stats:     opts.stats,
+		File:      resolvedFile,
+		MediaType: opts.mediaType,
 	}
 	if len(lines) > 0 || strings.TrimSpace(opts.sectionTitle) != "" {
 		ev.Sections = []Section{{
@@ -283,10 +302,25 @@ func buildEmitPayload(stdin io.Reader, opts emitOptions) ([]byte, error) {
 			Lines: lines,
 		}}
 	}
-	if _, err := FormatMessages(ev); err != nil {
+	if _, err := BuildQueuedMessages(ev, "dry"); err != nil {
 		return nil, err
 	}
 	return json.Marshal(ev)
+}
+
+func resolveEmitFile(path string) (string, error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return "", nil
+	}
+	absPath, err := filepath.Abs(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("resolve file path %q: %w", trimmed, err)
+	}
+	if err := validateNotifyFile(absPath); err != nil {
+		return "", err
+	}
+	return absPath, nil
 }
 
 func resolveEmitLines(stdin io.Reader, details string, fromStdin bool) ([]string, error) {

@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -209,14 +211,109 @@ func (s *TelegramSender) Send(ctx context.Context, htmlText string) error {
 
 // SendTo posts an HTML message to chatID, retrying on 429 and 5xx/network failures.
 func (s *TelegramSender) SendTo(ctx context.Context, chatID, htmlText string) error {
+	if htmlText == "" {
+		return errors.New("telegram message text is required")
+	}
+	return s.sendWithRetry(ctx, chatID, "sendMessage", func() (io.ReadCloser, string, <-chan struct{}, error) {
+		form := url.Values{
+			"chat_id":                  {chatID},
+			"parse_mode":               {"HTML"},
+			"disable_web_page_preview": {"true"},
+			"text":                     {htmlText},
+		}.Encode()
+		done := make(chan struct{})
+		close(done)
+		return io.NopCloser(strings.NewReader(form)), "application/x-www-form-urlencoded", done, nil
+	})
+}
+
+// SendMedia uploads a local file via sendPhoto, sendVideo, or sendDocument with optional HTML caption.
+func (s *TelegramSender) SendMedia(ctx context.Context, chatID, filePath, mediaType, caption string) error {
+	if strings.TrimSpace(filePath) == "" {
+		return errors.New("telegram media file path is required")
+	}
+	method, fieldName, err := mediaEndpointAndField(mediaType)
+	if err != nil {
+		return err
+	}
+
+	return s.sendWithRetry(ctx, chatID, method, func() (io.ReadCloser, string, <-chan struct{}, error) {
+		return openMultipartMediaBody(filePath, fieldName, chatID, caption)
+	})
+}
+
+// SendQueued delivers either a text message or a media attachment from q.
+func (s *TelegramSender) SendQueued(ctx context.Context, q queuedMessage) error {
+	if q.FilePath != "" {
+		return s.SendMedia(ctx, q.ChatID, q.FilePath, q.MediaType, q.Text)
+	}
+	return s.SendTo(ctx, q.ChatID, q.Text)
+}
+
+func mediaEndpointAndField(mediaType string) (string, string, error) {
+	switch mediaType {
+	case "photo":
+		return "sendPhoto", "photo", nil
+	case "video":
+		return "sendVideo", "video", nil
+	case "document":
+		return "sendDocument", "document", nil
+	default:
+		return "", "", fmt.Errorf("unsupported media type %q", mediaType)
+	}
+}
+
+func openMultipartMediaBody(filePath, fieldName, chatID, caption string) (io.ReadCloser, string, <-chan struct{}, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("open media file %q: %w", filePath, err)
+	}
+
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	contentType := mw.FormDataContentType()
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		defer f.Close()
+		writeErr := writeMediaMultipart(mw, f, filePath, fieldName, chatID, caption)
+		_ = pw.CloseWithError(writeErr)
+	}()
+
+	return pr, contentType, done, nil
+}
+
+func writeMediaMultipart(mw *multipart.Writer, f *os.File, filePath, fieldName, chatID, caption string) error {
+	if err := mw.WriteField("chat_id", chatID); err != nil {
+		return err
+	}
+	if caption != "" {
+		if err := mw.WriteField("parse_mode", "HTML"); err != nil {
+			return err
+		}
+		if err := mw.WriteField("caption", caption); err != nil {
+			return err
+		}
+	}
+	part, err := mw.CreateFormFile(fieldName, filepath.Base(filePath))
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(part, f); err != nil {
+		return err
+	}
+	return mw.Close()
+}
+
+type bodyBuilder func() (body io.ReadCloser, contentType string, done <-chan struct{}, err error)
+
+func (s *TelegramSender) sendWithRetry(ctx context.Context, chatID, method string, buildBody bodyBuilder) error {
 	if strings.TrimSpace(s.BotToken) == "" {
 		return errors.New("telegram bot token is required")
 	}
 	if strings.TrimSpace(chatID) == "" {
 		return errors.New("telegram chat_id is required")
-	}
-	if htmlText == "" {
-		return errors.New("telegram message text is required")
 	}
 
 	baseURL := strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
@@ -236,16 +333,10 @@ func (s *TelegramSender) SendTo(ctx context.Context, chatID, htmlText string) er
 		retryDelay = time.Second
 	}
 
-	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", baseURL, s.BotToken)
-	form := url.Values{
-		"chat_id":                  {chatID},
-		"parse_mode":               {"HTML"},
-		"disable_web_page_preview": {"true"},
-		"text":                     {htmlText},
-	}.Encode()
+	endpoint := fmt.Sprintf("%s/bot%s/%s", baseURL, s.BotToken, method)
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
-		err, retryAfter, retryable := s.sendOnce(ctx, client, endpoint, form)
+		err, retryAfter, retryable := s.sendOnce(ctx, client, endpoint, buildBody)
 		if err == nil {
 			return nil
 		}
@@ -263,14 +354,23 @@ func (s *TelegramSender) SendTo(ctx context.Context, chatID, htmlText string) er
 	return nil
 }
 
-func (s *TelegramSender) sendOnce(ctx context.Context, client *http.Client, endpoint, form string) (error, time.Duration, bool) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form))
+func (s *TelegramSender) sendOnce(ctx context.Context, client *http.Client, endpoint string, buildBody bodyBuilder) (error, time.Duration, bool) {
+	bodyReader, contentType, bodyDone, err := buildBody()
 	if err != nil {
+		return err, 0, false
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bodyReader)
+	if err != nil {
+		_ = bodyReader.Close()
+		<-bodyDone
 		return fmt.Errorf("build telegram request: %w", err), 0, false
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Content-Type", contentType)
 
 	resp, err := client.Do(req)
+	_ = bodyReader.Close()
+	<-bodyDone
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err, 0, false
 	}
@@ -333,13 +433,26 @@ func describeAPIError(apiResp telegramAPIResponse, body []byte) string {
 	return strings.TrimSpace(string(body))
 }
 
-func dryRunSend(w io.Writer) func(context.Context, string, string) error {
-	return func(_ context.Context, chatID, htmlText string) error {
-		if chatID != "" {
-			_, err := fmt.Fprintf(w, "[chat_id=%s]\n%s\n\n-----\n", chatID, htmlText)
-			return err
+func dryRunSend(w io.Writer) func(context.Context, queuedMessage) error {
+	return func(_ context.Context, q queuedMessage) error {
+		var meta []string
+		if q.ChatID != "" {
+			meta = append(meta, fmt.Sprintf("chat_id=%s", q.ChatID))
 		}
-		_, err := fmt.Fprintf(w, "%s\n\n-----\n", htmlText)
+		if q.FilePath != "" {
+			meta = append(meta, fmt.Sprintf("file=%s", q.FilePath), fmt.Sprintf("type=%s", q.MediaType))
+		}
+		if len(meta) > 0 {
+			if _, err := fmt.Fprintf(w, "[%s]\n", strings.Join(meta, " ")); err != nil {
+				return err
+			}
+		}
+		if q.Text != "" {
+			if _, err := fmt.Fprintf(w, "%s\n", q.Text); err != nil {
+				return err
+			}
+		}
+		_, err := fmt.Fprint(w, "\n-----\n")
 		return err
 	}
 }
@@ -360,8 +473,10 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 }
 
 type queuedMessage struct {
-	ChatID string
-	Text   string
+	ChatID    string
+	Text      string
+	FilePath  string
+	MediaType string
 }
 
 // Dispatcher queues formatted messages and delivers them asynchronously with rate-limit pacing.
@@ -370,7 +485,7 @@ type Dispatcher struct {
 	closed       bool
 	queue        chan queuedMessage
 	rateLimit    time.Duration
-	sendFn       func(context.Context, string, string) error
+	sendFn       func(context.Context, queuedMessage) error
 	logErr       func(string, ...any)
 	workerCtx    context.Context
 	workerCancel context.CancelFunc
@@ -378,7 +493,7 @@ type Dispatcher struct {
 }
 
 // NewDispatcher creates a bounded queue Dispatcher and starts its background worker.
-func NewDispatcher(sendFn func(context.Context, string, string) error, queueSize int, rateLimit time.Duration, logErr func(string, ...any)) *Dispatcher {
+func NewDispatcher(sendFn func(context.Context, queuedMessage) error, queueSize int, rateLimit time.Duration, logErr func(string, ...any)) *Dispatcher {
 	if queueSize <= 0 {
 		queueSize = 256
 	}
@@ -389,7 +504,7 @@ func NewDispatcher(sendFn func(context.Context, string, string) error, queueSize
 		logErr = log.Printf
 	}
 	if sendFn == nil {
-		sendFn = func(context.Context, string, string) error { return nil }
+		sendFn = func(context.Context, queuedMessage) error { return nil }
 	}
 
 	workerCtx, workerCancel := context.WithCancel(context.Background())
@@ -407,7 +522,7 @@ func NewDispatcher(sendFn func(context.Context, string, string) error, queueSize
 }
 
 // Enqueue adds all messages atomically into the queue without blocking.
-func (d *Dispatcher) Enqueue(chatID string, msgs []string) error {
+func (d *Dispatcher) Enqueue(msgs []queuedMessage) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -421,7 +536,7 @@ func (d *Dispatcher) Enqueue(chatID string, msgs []string) error {
 		return ErrQueueFull
 	}
 	for _, msg := range msgs {
-		d.queue <- queuedMessage{ChatID: chatID, Text: msg}
+		d.queue <- msg
 	}
 	return nil
 }
@@ -438,7 +553,7 @@ func (d *Dispatcher) run() {
 			d.logErr("send-telemetry: worker stopped while pacing: %v", err)
 			return
 		}
-		if err := d.sendFn(d.workerCtx, msg.ChatID, msg.Text); err != nil {
+		if err := d.sendFn(d.workerCtx, msg); err != nil {
 			d.logErr("send-telemetry: send failed: %v", err)
 		}
 		lastSent = time.Now()
