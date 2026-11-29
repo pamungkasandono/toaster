@@ -1,0 +1,4 @@
+/send-telemetry
+*.test
+*.out
+.env
