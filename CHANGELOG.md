@@ -17,6 +17,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan pr
 - Mengabaikan direktori editor `.vscode/` pada `.gitignore`.
 - Menambahkan `justfile` untuk task runner lokal (`fmt`, `fmt-check`, `vet`, `test`, `check`, `build`, `dry-run`, `emit-test`, `clean`).
 - Routing multi-chat via `Event.Target` / flag `emit -target` dan konfigurasi `CHAT_TARGETS` (`ParseChatTargets`, `ResolveChatTargets`, `TelegramSender.SendTo`) beserta unit/integration test.
+- Dukungan lampiran file lokal (`Event.File`, `Event.MediaType`, flag `emit -file` & `-media-type`, upload streaming `multipart/form-data` ke `sendPhoto`/`sendVideo`/`sendDocument`, dan fallback caption >1024 rune) beserta unit/integration test.
 
 ### Changed
 - Mereset `main.go` placeholder untuk persiapan arsitektur subcommand `serve` dan `emit`.

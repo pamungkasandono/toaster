@@ -144,6 +144,8 @@ curl --unix-socket /run/send-telemetry/notify.sock http://localhost/healthz
 | `stats` | `string` | Baris statistik opsional |
 | `sections` | `[]Section` | Daftar blok detail |
 | `raw_html` | `string` | Passthrough HTML Telegram langsung |
+| `file` | `string` | Path file lokal untuk dikirim (`sendPhoto` / `sendVideo` / `sendDocument`, maks `50 MiB`) |
+| `media_type` | `string` | `auto` (default), `photo`, `video`, atau `document` |
 | `timestamp` | `RFC3339` | Opsional; default `time.Now()` |
 
 | Field `Section` | Tipe | Keterangan |
@@ -160,6 +162,7 @@ curl --unix-socket /run/send-telemetry/notify.sock http://localhost/healthz
 - Section dengan `> 3` baris memakai `<blockquote expandable>`, selainnya `<blockquote>`.
 - Isi tiap section dibatasi maksimal `3000` byte (memotong aman pada batas UTF-8 rune/entitas HTML, ditambah `… +N lainnya (dipotong)` bila terpotong).
 - Jika total gabungan `top` + semua section `<= 3900` rune, dikirim sebagai 1 pesan; jika `> 3900` rune, dipecah menjadi blok `top` lalu tiap section terpisah (`<= 4000` rune per pesan).
+- Jika `file` diisi: `.jpg/.jpeg/.png/.webp` → `sendPhoto`, `.mp4/.mov/.mkv` → `sendVideo`, lainnya → `sendDocument` (bisa di-override lewat `media_type`). Jika caption `<= 1024` rune dikirim langsung bersama file; jika lebih panjang, file dikirim lebih dulu lalu sisa teks dikirim lewat `sendMessage`.
 
 ---
 
@@ -192,6 +195,7 @@ curl --unix-socket /run/send-telemetry/notify.sock http://localhost/healthz
 | `-meta` | `[]` | Repeatable flag baris metadata |
 | `-summary`, `-stats` | `""` | Ringkasan dan baris statistik |
 | `-section-title`, `-section-icon`, `-details` | `""`, `"📋"`, `""` | Section detail (baris dipisah `\n`) |
+| `-file`, `-media-type` | `""`, `""` | Lampiran file lokal & override tipe (`auto`/`photo`/`video`/`document`) |
 | `-details-stdin`, `-raw-html`, `-json` | `false` | Baca input dari `stdin` (saling eksklusif) |
 
 ### HTTP Response `/notify`
