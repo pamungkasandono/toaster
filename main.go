@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,7 +20,17 @@ import (
 	"time"
 )
 
-var version = "0.0.1"
+//go:embed VERSION
+var embeddedVersion string
+
+var version string
+
+func getVersion() string {
+	if v := strings.TrimSpace(version); v != "" {
+		return v
+	}
+	return strings.TrimSpace(embeddedVersion)
+}
 
 type stringSliceFlag []string
 
@@ -56,7 +67,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case "-v", "--version", "version":
-		fmt.Fprintf(stdout, "send-telemetry %s\n", version)
+		fmt.Fprintf(stdout, "send-telemetry %s\n", getVersion())
 		return 0
 	case "-h", "--help", "help":
 		printUsage(stdout)
