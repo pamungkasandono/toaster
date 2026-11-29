@@ -30,7 +30,7 @@ func (s *syncBuffer) String() string {
 
 func TestRunEmitModes(t *testing.T) {
 	t.Setenv("NOTIFY_ENDPOINT", "")
-	t.Setenv("CHAT_TARGETS", "group-cctv=-100777")
+	t.Setenv("CHAT_TARGETS", "cctv=-100777")
 
 	sockPath := filepath.Join(t.TempDir(), "s.sock")
 	httpAddrCh := make(chan string, 1)
@@ -60,11 +60,11 @@ func TestRunEmitModes(t *testing.T) {
 		"-socket", sockPath,
 		"-source", "auditd",
 		"-severity", "warn",
-		"-title", "Perubahan /etc/sudoers",
-		"-meta", "user: pamungkas",
+		"-title", "Modified /etc/sudoers",
+		"-meta", "user: ops",
 		"-meta", "tty: pts/0",
-		"-summary", "File sensitif dimodifikasi",
-		"-section-title", "DETAIL",
+		"-summary", "Sensitive config file changed",
+		"-section-title", "DETAILS",
 		"-details", "path: /etc/sudoers\nuid: 0\ncomm: visudo\nsyscall: openat",
 	}, strings.NewReader(""), &bytes.Buffer{}, &stderr)
 	if code != 0 {
@@ -77,8 +77,8 @@ func TestRunEmitModes(t *testing.T) {
 		"-socket", sockPath,
 		"-source", "cron",
 		"-severity", "ok",
-		"-title", "Backup selesai",
-		"-section-title", "HASIL",
+		"-title", "Backup complete",
+		"-section-title", "RESULTS",
 		"-details-stdin",
 	}, strings.NewReader("db: ok\nassets: ok\n"), &bytes.Buffer{}, &stderr)
 	if code != 0 {
@@ -109,7 +109,7 @@ func TestRunEmitModes(t *testing.T) {
 	code = run([]string{
 		"emit",
 		"-socket", sockPath,
-		"-target", "group-cctv",
+		"-target", "cctv",
 		"-source", "cctv",
 		"-severity", "warn",
 		"-title", "Motion detected",
@@ -126,9 +126,9 @@ func TestRunEmitModes(t *testing.T) {
 	code = run([]string{
 		"emit",
 		"-socket", sockPath,
-		"-target", "group-cctv",
+		"-target", "cctv",
 		"-file", imgPath,
-		"-title", "Snapshot CCTV",
+		"-title", "CCTV snapshot",
 	}, strings.NewReader(""), &bytes.Buffer{}, &stderr)
 	if code != 0 {
 		t.Fatalf("-file emit exit = %d (stderr=%s)", code, stderr.String())
@@ -141,18 +141,18 @@ func TestRunEmitModes(t *testing.T) {
 
 	out := stdout.String()
 	wants := []string{
-		"Perubahan /etc/sudoers",
+		"Modified /etc/sudoers",
 		"<code>[auditd]</code>",
-		"user: pamungkas\ntty: pts/0",
+		"user: ops\ntty: pts/0",
 		"<blockquote expandable>path: /etc/sudoers",
-		"Backup selesai",
+		"Backup complete",
 		"<blockquote>db: ok\nassets: ok</blockquote>",
 		"<b>ssh-notify passthrough</b>",
 		"🚨 Shell spawn",
 		"[chat_id=-100777]",
 		"Motion detected",
 		"type=photo",
-		"Snapshot CCTV",
+		"CCTV snapshot",
 	}
 	for _, w := range wants {
 		if !strings.Contains(out, w) {

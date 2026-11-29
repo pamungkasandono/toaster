@@ -104,11 +104,11 @@ func TestResolveTelegramConfig(t *testing.T) {
 
 func TestParseAndResolveChatTargets(t *testing.T) {
 	t.Run("valid multi target", func(t *testing.T) {
-		got, err := ParseChatTargets(" group-cctv = -100111 , chatbot-bekal=-100222 , ")
+		got, err := ParseChatTargets(" cctv = -100111 , ops=-100222 , ")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got["group-cctv"] != "-100111" || got["chatbot-bekal"] != "-100222" {
+		if got["cctv"] != "-100111" || got["ops"] != "-100222" {
 			t.Fatalf("unexpected targets: %v", got)
 		}
 	})

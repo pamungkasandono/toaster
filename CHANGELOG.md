@@ -1,33 +1,26 @@
 # Changelog
 
-Semua perubahan penting pada project ini dicatat di file ini.
+All notable changes to this project will be documented in this file.
 
-Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan project ini mengikuti [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **GitHub Release Packaging & Installer**: Added `deploy/install.sh` (supports both offline tarballs and one-line GitHub Release installs with SHA-256 verification and safe systemd unit preservation), `just package` / `just release` tasks, and `.github/workflows/release.yml` for `linux/amd64` and `linux/arm64`.
+- **Self-Updater (`toaster update`)**: Added `update` command with 3-tier GitHub release lookup (API, web redirect, and `git ls-remote` fallback), multi-version changelog display, SHA-256 verification, atomic binary replacement, and optional `systemd` service restart.
+
 ### Changed
-- **Renamed to `toaster`**: Renamed Go module, CLI binary (`toaster`), default Unix socket (`/run/toaster/notify.sock`), systemd unit (`deploy/toaster.service`), and system group (`toaster`) from `send-telemetry`.
+- **Renamed Project to `toaster`**: Renamed the Go module, binary (`toaster`), default Unix socket (`/run/toaster/notify.sock`), systemd unit (`deploy/toaster.service`), and system group (`toaster`) from `send-telemetry`.
+- **Simple English Localization**: Localized CLI messages, help output, section truncation notices, and documentation to simple, natural English.
 
 ## [0.0.1] - 2026-11-30
 
 ### Added
-- Baseline project Go stdlib-only (`go 1.26.3`), rencana implementasi di `PLAN.md`, dan `CHANGELOG.md`.
-- Menambahkan pola `*.sock` pada `.gitignore`.
-- Kontrak `Event` & `Section` serta `FormatMessages` di `event.go` dengan paritas format `ssh-notify` (severity icons, HTML escaping, `<blockquote>` vs `<blockquote expandable>`, pemotongan 3000 byte aman UTF-8/HTML entity, pemecahan pesan >3900 rune, dan mode passthrough `raw_html`), lengkap dengan unit test di `event_test.go`.
-- Loader konfigurasi env file (`LoadEnvFile`, `ResolveTelegramConfig`), `TelegramSender` (retry `429` dengan `retry_after`, backoff `5xx`/network error, fail-fast `4xx`, redaksi token di error), serta `Dispatcher` (bounded queue, rate-limit pacing, dan drain saat shutdown) di `telegram.go`, lengkap dengan unit test di `telegram_test.go`.
-- HTTP/Unix socket server (`NewHandler`, `ListenUnix` dengan proteksi `os.Lstat`, `ListenLoopback`, `serveWithContext` dengan graceful shutdown) di `server.go` beserta integration test di `server_test.go`.
-- CLI subcommand `serve` dan `emit` (terstruktur via flag, `-details-stdin`, `-raw-html`, `-json`, Unix socket atau `-endpoint` HTTP/HTTPS) di `main.go` beserta unit/integration test di `main_test.go`.
-- Template systemd unit di `deploy/send-telemetry.service` dengan `RuntimeDirectory=send-telemetry`, `Restart=always`, dan konfigurasi `/etc/ssh-telegram-alert.conf`.
-- Mengabaikan direktori editor `.vscode/` pada `.gitignore`.
-- Menambahkan `justfile` untuk task runner lokal (`fmt`, `fmt-check`, `vet`, `test`, `check`, `build`, `dry-run`, `emit-test`, `clean`).
-- Routing multi-chat via `Event.Target` / flag `emit -target` dan konfigurasi `CHAT_TARGETS` (`ParseChatTargets`, `ResolveChatTargets`, `TelegramSender.SendTo`) beserta unit/integration test.
-- Dukungan lampiran file lokal (`Event.File`, `Event.MediaType`, flag `emit -file` & `-media-type`, upload streaming `multipart/form-data` ke `sendPhoto`/`sendVideo`/`sendDocument`, dan fallback caption >1024 rune) beserta unit/integration test.
-- Flag versi `-v` / `--version` / `version` dengan single source of truth dari file `VERSION` (`//go:embed VERSION`).
-
-### Changed
-- Mereset `main.go` placeholder untuk persiapan arsitektur subcommand `serve` dan `emit`.
-- Mengimplementasikan entrypoint CLI `main.go` dengan dispatch subcommand `serve` dan `emit`.
-- Melengkapi `README.md` dengan dokumentasi arsitektur, kontrak JSON, seluruh cara interaksi, integrasi 1 baris `ssh-notify`, panduan trial & error `-dry-run`, serta panduan deploy systemd.
-- Memperjelas output bantuan `-h` pada root command, `serve`, dan `emit` di `main.go` beserta contoh pemakaian pada setiap opsi flag.
-- Mengaktifkan `Group=telemetry` pada `deploy/send-telemetry.service` dan melengkapi panduan setup group `telemetry` non-root di `README.md`.
+- **Centralized Notification Daemon (`serve`)**: Added zero-dependency Go daemon listening on Unix socket (`0660`, safe `os.Lstat` cleanup) and optional loopback-only HTTP (`-http`), with bounded queuing, rate-limited delivery, automatic retries on `429` (`retry_after`) and `5xx`, `-dry-run` mode, and graceful shutdown.
+- **Producer CLI (`emit`)**: Added structured event flags (`-source`, `-severity`, `-title`, `-meta`, `-summary`, `-stats`, `-details`, `-details-stdin`), `-raw-html` passthrough for `ssh-notify`, `-json` stdin input, and HTTP `-endpoint` / `NOTIFY_ENDPOINT` support.
+- **HTML Message Formatter**: Added `ssh-notify`-compatible rendering with HTML escaping, `<blockquote>` vs `<blockquote expandable>`, UTF-8/entity-safe 3000-byte section truncation, and automatic splitting over 3900 runes.
+- **Multi-Chat Routing (`-target`)**: Added optional `CHAT_TARGETS` alias mapping so producers can target specific chats without holding credentials.
+- **Local File Attachments (`-file`)**: Added streaming `multipart/form-data` uploads to `sendPhoto`, `sendVideo`, and `sendDocument` with automatic extension detection, `-media-type` overrides, and 1024-rune caption splitting.
+- **Version Command (`-v`)**: Added `-v`, `--version`, and `version` backed by a single `VERSION` file.
+- **Systemd Unit & Task Runner**: Added `deploy/toaster.service` with `Group=toaster` and `justfile` recipes for local checks and builds.

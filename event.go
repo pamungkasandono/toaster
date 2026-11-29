@@ -261,7 +261,7 @@ func fitSectionLines(lines []string, rawLines bool, maxBytes int) string {
 	}
 
 	if skipped > 0 {
-		kept = append(kept, fmt.Sprintf("… +%d lainnya (dipotong)", skipped))
+		kept = append(kept, fmt.Sprintf("… +%d more (truncated)", skipped))
 	}
 	return strings.Join(kept, "\n")
 }

@@ -137,7 +137,7 @@ func TestHandlerNotifyResponses(t *testing.T) {
 	t.Run("400 unknown target", func(t *testing.T) {
 		d := NewDispatcher(nil, 4, 0, func(string, ...any) {})
 		defer func() { _ = d.Close(context.Background()) }()
-		h := NewHandler(d, "-1001", map[string]string{"group-cctv": "-1002"})
+		h := NewHandler(d, "-1001", map[string]string{"cctv": "-1002"})
 
 		req := httptest.NewRequest(http.MethodPost, "/notify", strings.NewReader(`{"target":"unknown-group","title":"Test"}`))
 		rec := httptest.NewRecorder()
@@ -261,7 +261,7 @@ func TestEndToEndUnixAndLoopbackToMockTelegram(t *testing.T) {
 
 	t.Setenv("BOT_TOKEN", "e2e-token")
 	t.Setenv("CHAT_ID", "-10042")
-	t.Setenv("CHAT_TARGETS", "group-cctv=-10099")
+	t.Setenv("CHAT_TARGETS", "cctv=-10099")
 
 	sockPath := filepath.Join(t.TempDir(), "n.sock")
 	httpAddrCh := make(chan string, 1)
@@ -305,8 +305,8 @@ func TestEndToEndUnixAndLoopbackToMockTelegram(t *testing.T) {
 		t.Fatalf("unix /notify status = %d, want 202", resp1.StatusCode)
 	}
 
-	// 2. Send via loopback HTTP to named target group-cctv
-	resp2, err := http.Post(fmt.Sprintf("http://%s/notify", httpAddr), "application/json", strings.NewReader(`{"target":"group-cctv","source":"falco","severity":"critical","title":"Loopback Alert"}`))
+	// 2. Send via loopback HTTP to named target cctv
+	resp2, err := http.Post(fmt.Sprintf("http://%s/notify", httpAddr), "application/json", strings.NewReader(`{"target":"cctv","source":"falco","severity":"critical","title":"Loopback Alert"}`))
 	if err != nil {
 		t.Fatalf("POST http /notify failed: %v", err)
 	}

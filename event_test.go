@@ -74,10 +74,10 @@ func TestFormatMessagesStructuredAndEscaping(t *testing.T) {
 	ev := Event{
 		Source:    "auditd<1>",
 		Severity:  "warn",
-		Title:     `Perubahan <sudoers> & "config"`,
+		Title:     `Modified <sudoers> & "config"`,
 		Meta:      []string{"  ", "user: <root>", "ip: 10.0.0.1"},
-		Summary:   "Ringkasan <script>alert(1)</script>",
-		Stats:     "📊 24 JAM: 3 <event>",
+		Summary:   "Summary <script>alert(1)</script>",
+		Stats:     "📊 24H: 3 <events>",
 		Timestamp: ts,
 		Sections: []Section{
 			{
@@ -110,10 +110,10 @@ func TestFormatMessagesStructuredAndEscaping(t *testing.T) {
 
 	got := msgs[0]
 	checks := []string{
-		`⚠️ Perubahan &lt;sudoers&gt; &amp; &#34;config&#34; · 14:30 <code>[auditd&lt;1&gt;]</code>`,
+		`⚠️ Modified &lt;sudoers&gt; &amp; &#34;config&#34; · 14:30 <code>[auditd&lt;1&gt;]</code>`,
 		"user: &lt;root&gt;\nip: 10.0.0.1",
-		"Ringkasan &lt;script&gt;alert(1)&lt;/script&gt;",
-		"📊 24 JAM: 3 &lt;event&gt;",
+		"Summary &lt;script&gt;alert(1)&lt;/script&gt;",
+		"📊 24H: 3 &lt;events&gt;",
 		"📋 DETAIL &lt;A&gt; (2)\n<blockquote>path: /etc/sudoers &amp; more\nuid: &lt;0&gt;</blockquote>",
 		"🔑 PUBLIC KEY\n<blockquote><a href=\"https://example.com\">link</a></blockquote>",
 		"\n\n⚪ EMPTY",
@@ -175,7 +175,7 @@ func TestFormatMessagesSectionTruncation(t *testing.T) {
 		if len(msgs) != 1 {
 			t.Fatalf("len(msgs) = %d, want 1", len(msgs))
 		}
-		if !strings.Contains(msgs[0], "lainnya (dipotong)") {
+		if !strings.Contains(msgs[0], "more (truncated)") {
 			t.Errorf("expected truncation marker in:\n%s", msgs[0])
 		}
 		if !strings.Contains(msgs[0], "<blockquote expandable>") {
@@ -202,11 +202,11 @@ func TestFormatMessagesSectionTruncation(t *testing.T) {
 		if !utf8.ValidString(msg) {
 			t.Fatal("output is not valid UTF-8")
 		}
-		if !strings.Contains(msg, "…\n… +1 lainnya (dipotong)") {
+		if !strings.Contains(msg, "…\n… +1 more (truncated)") {
 			t.Errorf("expected ellipsis and skipped count, got tail: %q", msg[max(0, len(msg)-80):])
 		}
 		start := strings.Index(msg, "<blockquote>") + len("<blockquote>")
-		end := strings.Index(msg, "\n… +1 lainnya")
+		end := strings.Index(msg, "\n… +1 more")
 		firstRendered := msg[start:end]
 		if len(firstRendered) > maxSectionBytes {
 			t.Errorf("truncated first line len = %d, want <= %d", len(firstRendered), maxSectionBytes)
@@ -232,7 +232,7 @@ func TestFormatMessagesSplitOver3900Runes(t *testing.T) {
 		Source:    "ssh",
 		Severity:  "info",
 		Title:     "Split Test",
-		Summary:   "Rekap besar",
+		Summary:   "Large summary",
 		Timestamp: ts,
 		Sections: []Section{
 			{Icon: "🔑", Title: "SEC A", Count: 35, Lines: linesA},
@@ -245,7 +245,7 @@ func TestFormatMessagesSplitOver3900Runes(t *testing.T) {
 	if len(msgs) != 3 {
 		t.Fatalf("len(msgs) = %d, want 3 (top + 2 sections)", len(msgs))
 	}
-	if !strings.Contains(msgs[0], "Split Test") || !strings.Contains(msgs[0], "Rekap besar") {
+	if !strings.Contains(msgs[0], "Split Test") || !strings.Contains(msgs[0], "Large summary") {
 		t.Errorf("first message should contain top block, got:\n%s", msgs[0])
 	}
 	if !strings.Contains(msgs[1], "SEC A") {
