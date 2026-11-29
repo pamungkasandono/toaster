@@ -134,6 +134,7 @@ curl --unix-socket /run/send-telemetry/notify.sock http://localhost/healthz
 
 | Field `Event` | Tipe | Keterangan |
 |---|---|---|
+| `target` | `string` | Alias target chat di `CHAT_TARGETS` (kosong = pakai `CHAT_ID` default) |
 | `source` | `string` | Label sumber event (`ssh`, `auditd`, `fail2ban`, `falco`, dll.) |
 | `severity` | `string` | `critical` (`🚨`), `warn` (`⚠️`), `ok` (`✅`), `info` (`ℹ️`), default (`🔔`) |
 | `icon` | `string` | Menimpa ikon default `severity` |
@@ -177,7 +178,7 @@ curl --unix-socket /run/send-telemetry/notify.sock http://localhost/healthz
 | `-queue-size` | `256` | Kapasitas antrean bounded |
 | `-dry-run` | `false` | Cetak HTML ke `stdout` tanpa memanggil API Telegram |
 
-**Prioritas credential:** Environment variable `BOT_TOKEN` & `CHAT_ID` diprioritaskan di atas `-env-file`. Format `-env-file` mendukung `KEY="VALUE"`, `KEY='VALUE'`, `KEY=VALUE`, awalan `export `, serta komentar `#`.
+**Prioritas credential & multi-target:** Environment variable `BOT_TOKEN`, `CHAT_ID`, dan `CHAT_TARGETS` diprioritaskan di atas `-env-file`. Untuk routing ke beberapa grup/bot chat tanpa menyentuh `/etc/ssh-telegram-alert.conf`, set `CHAT_TARGETS="group-cctv=-1002222222,chatbot-bekal=-1003333333"` (bisa di `Environment=` pada [send-telemetry.service](deploy/send-telemetry.service) atau langsung sebagai env var saat menjalankan `serve`).
 
 ### `send-telemetry emit`
 
@@ -186,6 +187,7 @@ curl --unix-socket /run/send-telemetry/notify.sock http://localhost/healthz
 | `-socket` | `/run/send-telemetry/notify.sock` | Path Unix socket daemon |
 | `-endpoint` | `NOTIFY_ENDPOINT` | URL HTTP(S) `/notify` (menggantikan `-socket` jika diisi) |
 | `-timeout` | `5s` | Timeout request HTTP |
+| `-target` | `""` | Alias target chat dari `CHAT_TARGETS` (contoh `group-cctv`) |
 | `-source`, `-severity`, `-icon`, `-title` | `""`, `"info"`, `""`, `""` | Metadata utama event |
 | `-meta` | `[]` | Repeatable flag baris metadata |
 | `-summary`, `-stats` | `""` | Ringkasan dan baris statistik |

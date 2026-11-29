@@ -16,6 +16,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan pr
 - Template systemd unit di `deploy/send-telemetry.service` dengan `RuntimeDirectory=send-telemetry`, `Restart=always`, dan konfigurasi `/etc/ssh-telegram-alert.conf`.
 - Mengabaikan direktori editor `.vscode/` pada `.gitignore`.
 - Menambahkan `justfile` untuk task runner lokal (`fmt`, `fmt-check`, `vet`, `test`, `check`, `build`, `dry-run`, `emit-test`, `clean`).
+- Routing multi-chat via `Event.Target` / flag `emit -target` dan konfigurasi `CHAT_TARGETS` (`ParseChatTargets`, `ResolveChatTargets`, `TelegramSender.SendTo`) beserta unit/integration test.
 
 ### Changed
 - Mereset `main.go` placeholder untuk persiapan arsitektur subcommand `serve` dan `emit`.
