@@ -100,6 +100,7 @@ func runServe(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "Starts the centralized Telegram notification daemon.")
 		fmt.Fprintln(stderr, "Listens on -socket and/or -http, then delivers queued events with rate limiting.")
+		fmt.Fprintln(stderr, "Optional CHAT_TARGETS env maps target aliases to chat IDs (e.g. CHAT_TARGETS=\"group-cctv=-100222,chatbot-bekal=-100333\").")
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "Flags:")
 		fs.PrintDefaults()
@@ -137,6 +138,7 @@ func runEmit(args []string, stdin io.Reader, stderr io.Writer) error {
 	socket := fs.String("socket", "/run/send-telemetry/notify.sock", "Daemon Unix socket path; must match serve -socket (e.g. /tmp/notify.sock)")
 	endpoint := fs.String("endpoint", os.Getenv("NOTIFY_ENDPOINT"), "HTTP(S) notify URL, overrides -socket (e.g. http://127.0.0.1:9911)")
 	timeout := fs.Duration("timeout", 5*time.Second, "HTTP request timeout (e.g. 10s)")
+	target := fs.String("target", "", "Target chat alias configured in serve CHAT_TARGETS; empty uses default CHAT_ID (e.g. group-cctv)")
 	source := fs.String("source", "", "Event source label shown as [source] (e.g. ssh, auditd, fail2ban, falco, cron)")
 	severity := fs.String("severity", "info", "Event severity: info (ℹ️), warn (⚠️), critical (🚨), ok (✅) (e.g. critical)")
 	icon := fs.String("icon", "", "Custom emoji/icon overriding -severity default (e.g. 🔐, 🛡️)")
@@ -162,6 +164,7 @@ func runEmit(args []string, stdin io.Reader, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "Examples:")
 		fmt.Fprintln(stderr, "  send-telemetry emit -socket /tmp/notify.sock -source cron -severity ok -title \"Backup OK\"")
+		fmt.Fprintln(stderr, "  send-telemetry emit -target group-cctv -source cctv -severity warn -title \"Motion detected\"")
 		fmt.Fprintln(stderr, "  send-telemetry emit -endpoint http://127.0.0.1:9911 -source falco -severity critical -title \"Alert\"")
 		fmt.Fprintln(stderr, "  printf '<b>Raw HTML</b>' | send-telemetry emit -socket /tmp/notify.sock -raw-html")
 		fmt.Fprintln(stderr, "  echo '{\"title\":\"JSON Event\",\"severity\":\"warn\"}' | send-telemetry emit -socket /tmp/notify.sock -json")
@@ -181,6 +184,7 @@ func runEmit(args []string, stdin io.Reader, stderr io.Writer) error {
 	}
 
 	payload, err := buildEmitPayload(stdin, emitOptions{
+		target:       *target,
 		source:       *source,
 		severity:     *severity,
 		icon:         *icon,
@@ -205,6 +209,7 @@ func runEmit(args []string, stdin io.Reader, stderr io.Writer) error {
 }
 
 type emitOptions struct {
+	target       string
 	source       string
 	severity     string
 	icon         string
@@ -253,7 +258,7 @@ func buildEmitPayload(stdin io.Reader, opts emitOptions) ([]byte, error) {
 		if len(bytes.TrimSpace(data)) == 0 {
 			return nil, errors.New("empty HTML input on stdin")
 		}
-		return json.Marshal(Event{RawHTML: string(data)})
+		return json.Marshal(Event{Target: opts.target, RawHTML: string(data)})
 	}
 
 	lines, err := resolveEmitLines(stdin, opts.details, opts.detailsStdin)
@@ -262,6 +267,7 @@ func buildEmitPayload(stdin io.Reader, opts emitOptions) ([]byte, error) {
 	}
 
 	ev := Event{
+		Target:   opts.target,
 		Source:   opts.source,
 		Severity: opts.severity,
 		Icon:     opts.icon,

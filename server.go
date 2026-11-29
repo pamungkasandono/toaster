@@ -19,11 +19,11 @@ import (
 const maxNotifyBodyBytes = 64 << 10
 
 // NewHandler creates the HTTP router for /healthz and /notify.
-func NewHandler(d *Dispatcher) http.Handler {
+func NewHandler(d *Dispatcher, defaultChatID string, targets map[string]string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.HandleFunc("POST /notify", func(w http.ResponseWriter, r *http.Request) {
-		handleNotify(w, r, d)
+		handleNotify(w, r, d, defaultChatID, targets)
 	})
 	return mux
 }
@@ -34,7 +34,7 @@ func handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	_, _ = io.WriteString(w, "ok\n")
 }
 
-func handleNotify(w http.ResponseWriter, r *http.Request, d *Dispatcher) {
+func handleNotify(w http.ResponseWriter, r *http.Request, d *Dispatcher, defaultChatID string, targets map[string]string) {
 	if d == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "dispatcher unavailable")
 		return
@@ -46,13 +46,19 @@ func handleNotify(w http.ResponseWriter, r *http.Request, d *Dispatcher) {
 		return
 	}
 
+	chatID, err := resolveTargetChatID(ev.Target, defaultChatID, targets)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	msgs, err := FormatMessages(ev)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	if err := d.Enqueue(msgs); err != nil {
+	if err := d.Enqueue(chatID, msgs); err != nil {
 		writeEnqueueError(w, err)
 		return
 	}
@@ -61,6 +67,18 @@ func handleNotify(w http.ResponseWriter, r *http.Request, d *Dispatcher) {
 		"ok":     true,
 		"queued": len(msgs),
 	})
+}
+
+func resolveTargetChatID(target, defaultChatID string, targets map[string]string) (string, error) {
+	key := strings.TrimSpace(target)
+	if key == "" {
+		return defaultChatID, nil
+	}
+	chatID, ok := targets[key]
+	if !ok {
+		return "", fmt.Errorf("unknown target %q", key)
+	}
+	return chatID, nil
 }
 
 func decodeNotifyEvent(w http.ResponseWriter, r *http.Request) (Event, int, error) {
@@ -204,7 +222,7 @@ func serveWithContext(ctx context.Context, cfg serveConfig, stdout, stderr io.Wr
 	if err := validateServeConfig(cfg); err != nil {
 		return err
 	}
-	sendFn, err := buildSendFunc(cfg, stdout)
+	sendFn, defaultChatID, targets, err := buildSendConfig(cfg, stdout)
 	if err != nil {
 		return err
 	}
@@ -217,7 +235,7 @@ func serveWithContext(ctx context.Context, cfg serveConfig, stdout, stderr io.Wr
 	logErr := log.New(stderr, "", log.LstdFlags).Printf
 	dispatcher := NewDispatcher(sendFn, cfg.QueueSize, cfg.RateLimit, logErr)
 	srv := &http.Server{
-		Handler:           NewHandler(dispatcher),
+		Handler:           NewHandler(dispatcher, defaultChatID, targets),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -256,20 +274,28 @@ func validateServeConfig(cfg serveConfig) error {
 	return nil
 }
 
-func buildSendFunc(cfg serveConfig, stdout io.Writer) (func(context.Context, string) error, error) {
+func buildSendConfig(cfg serveConfig, stdout io.Writer) (func(context.Context, string, string) error, string, map[string]string, error) {
 	if cfg.DryRun {
-		return dryRunSend(stdout), nil
+		targets, err := ParseChatTargets(os.Getenv("CHAT_TARGETS"))
+		if err != nil {
+			return nil, "", nil, err
+		}
+		return dryRunSend(stdout), "", targets, nil
 	}
 	token, chatID, err := ResolveTelegramConfig(cfg.EnvFile)
 	if err != nil {
-		return nil, err
+		return nil, "", nil, err
+	}
+	targets, err := ResolveChatTargets(cfg.EnvFile)
+	if err != nil {
+		return nil, "", nil, err
 	}
 	sender := &TelegramSender{
 		BaseURL:  cfg.TelegramBaseURL,
 		BotToken: token,
 		ChatID:   chatID,
 	}
-	return sender.Send, nil
+	return sender.SendTo, chatID, targets, nil
 }
 
 func openServeListeners(cfg serveConfig) ([]net.Listener, string, error) {

@@ -29,6 +29,7 @@ func (s *syncBuffer) String() string {
 
 func TestRunEmitModes(t *testing.T) {
 	t.Setenv("NOTIFY_ENDPOINT", "")
+	t.Setenv("CHAT_TARGETS", "group-cctv=-100777")
 
 	sockPath := filepath.Join(t.TempDir(), "s.sock")
 	httpAddrCh := make(chan string, 1)
@@ -103,6 +104,19 @@ func TestRunEmitModes(t *testing.T) {
 		t.Fatalf("-json emit exit = %d (stderr=%s)", code, stderr.String())
 	}
 
+	// 5. -target mode
+	code = run([]string{
+		"emit",
+		"-socket", sockPath,
+		"-target", "group-cctv",
+		"-source", "cctv",
+		"-severity", "warn",
+		"-title", "Motion detected",
+	}, strings.NewReader(""), &bytes.Buffer{}, &stderr)
+	if code != 0 {
+		t.Fatalf("-target emit exit = %d (stderr=%s)", code, stderr.String())
+	}
+
 	cancel()
 	if err := <-serveDone; err != nil {
 		t.Fatalf("serveWithContext failed: %v", err)
@@ -118,6 +132,8 @@ func TestRunEmitModes(t *testing.T) {
 		"<blockquote>db: ok\nassets: ok</blockquote>",
 		"<b>ssh-notify passthrough</b>",
 		"🚨 Shell spawn",
+		"[chat_id=-100777]",
+		"Motion detected",
 	}
 	for _, w := range wants {
 		if !strings.Contains(out, w) {

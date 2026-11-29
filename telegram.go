@@ -135,6 +135,47 @@ func validateTelegramCreds(token, chatID string) (string, string, error) {
 	return token, chatID, nil
 }
 
+// ParseChatTargets parses "alias=chat_id,alias2=chat_id2" into a target map.
+func ParseChatTargets(raw string) (map[string]string, error) {
+	targets := make(map[string]string)
+	if strings.TrimSpace(raw) == "" {
+		return targets, nil
+	}
+
+	for _, entry := range strings.Split(raw, ",") {
+		item := strings.TrimSpace(entry)
+		if item == "" {
+			continue
+		}
+		alias, chatID, ok := strings.Cut(item, "=")
+		if !ok {
+			return nil, fmt.Errorf("invalid CHAT_TARGETS entry %q: missing '='", item)
+		}
+		alias = strings.TrimSpace(alias)
+		chatID = strings.TrimSpace(chatID)
+		if alias == "" || chatID == "" {
+			return nil, fmt.Errorf("invalid CHAT_TARGETS entry %q: alias and chat_id are required", item)
+		}
+		targets[alias] = chatID
+	}
+	return targets, nil
+}
+
+// ResolveChatTargets resolves CHAT_TARGETS from env var first, then envFile if provided.
+func ResolveChatTargets(envFile string) (map[string]string, error) {
+	if raw := strings.TrimSpace(os.Getenv("CHAT_TARGETS")); raw != "" {
+		return ParseChatTargets(raw)
+	}
+	if strings.TrimSpace(envFile) == "" {
+		return map[string]string{}, nil
+	}
+	vars, err := LoadEnvFile(envFile)
+	if err != nil {
+		return nil, err
+	}
+	return ParseChatTargets(vars["CHAT_TARGETS"])
+}
+
 // TelegramSender sends formatted HTML messages to the Telegram Bot API with retry support.
 type TelegramSender struct {
 	BaseURL    string
@@ -161,12 +202,17 @@ type redactedErr struct {
 func (e redactedErr) Error() string { return e.msg }
 func (e redactedErr) Unwrap() error { return e.cause }
 
-// Send posts an HTML message to Telegram, retrying on 429 and 5xx/network failures.
+// Send posts an HTML message to the configured default ChatID.
 func (s *TelegramSender) Send(ctx context.Context, htmlText string) error {
+	return s.SendTo(ctx, s.ChatID, htmlText)
+}
+
+// SendTo posts an HTML message to chatID, retrying on 429 and 5xx/network failures.
+func (s *TelegramSender) SendTo(ctx context.Context, chatID, htmlText string) error {
 	if strings.TrimSpace(s.BotToken) == "" {
 		return errors.New("telegram bot token is required")
 	}
-	if strings.TrimSpace(s.ChatID) == "" {
+	if strings.TrimSpace(chatID) == "" {
 		return errors.New("telegram chat_id is required")
 	}
 	if htmlText == "" {
@@ -192,7 +238,7 @@ func (s *TelegramSender) Send(ctx context.Context, htmlText string) error {
 
 	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", baseURL, s.BotToken)
 	form := url.Values{
-		"chat_id":                  {s.ChatID},
+		"chat_id":                  {chatID},
 		"parse_mode":               {"HTML"},
 		"disable_web_page_preview": {"true"},
 		"text":                     {htmlText},
@@ -287,8 +333,12 @@ func describeAPIError(apiResp telegramAPIResponse, body []byte) string {
 	return strings.TrimSpace(string(body))
 }
 
-func dryRunSend(w io.Writer) func(context.Context, string) error {
-	return func(_ context.Context, htmlText string) error {
+func dryRunSend(w io.Writer) func(context.Context, string, string) error {
+	return func(_ context.Context, chatID, htmlText string) error {
+		if chatID != "" {
+			_, err := fmt.Fprintf(w, "[chat_id=%s]\n%s\n\n-----\n", chatID, htmlText)
+			return err
+		}
 		_, err := fmt.Fprintf(w, "%s\n\n-----\n", htmlText)
 		return err
 	}
@@ -309,13 +359,18 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
+type queuedMessage struct {
+	ChatID string
+	Text   string
+}
+
 // Dispatcher queues formatted messages and delivers them asynchronously with rate-limit pacing.
 type Dispatcher struct {
 	mu           sync.Mutex
 	closed       bool
-	queue        chan string
+	queue        chan queuedMessage
 	rateLimit    time.Duration
-	sendFn       func(context.Context, string) error
+	sendFn       func(context.Context, string, string) error
 	logErr       func(string, ...any)
 	workerCtx    context.Context
 	workerCancel context.CancelFunc
@@ -323,7 +378,7 @@ type Dispatcher struct {
 }
 
 // NewDispatcher creates a bounded queue Dispatcher and starts its background worker.
-func NewDispatcher(sendFn func(context.Context, string) error, queueSize int, rateLimit time.Duration, logErr func(string, ...any)) *Dispatcher {
+func NewDispatcher(sendFn func(context.Context, string, string) error, queueSize int, rateLimit time.Duration, logErr func(string, ...any)) *Dispatcher {
 	if queueSize <= 0 {
 		queueSize = 256
 	}
@@ -334,12 +389,12 @@ func NewDispatcher(sendFn func(context.Context, string) error, queueSize int, ra
 		logErr = log.Printf
 	}
 	if sendFn == nil {
-		sendFn = func(context.Context, string) error { return nil }
+		sendFn = func(context.Context, string, string) error { return nil }
 	}
 
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	d := &Dispatcher{
-		queue:        make(chan string, queueSize),
+		queue:        make(chan queuedMessage, queueSize),
 		rateLimit:    rateLimit,
 		sendFn:       sendFn,
 		logErr:       logErr,
@@ -352,7 +407,7 @@ func NewDispatcher(sendFn func(context.Context, string) error, queueSize int, ra
 }
 
 // Enqueue adds all messages atomically into the queue without blocking.
-func (d *Dispatcher) Enqueue(msgs []string) error {
+func (d *Dispatcher) Enqueue(chatID string, msgs []string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -366,7 +421,7 @@ func (d *Dispatcher) Enqueue(msgs []string) error {
 		return ErrQueueFull
 	}
 	for _, msg := range msgs {
-		d.queue <- msg
+		d.queue <- queuedMessage{ChatID: chatID, Text: msg}
 	}
 	return nil
 }
@@ -383,7 +438,7 @@ func (d *Dispatcher) run() {
 			d.logErr("send-telemetry: worker stopped while pacing: %v", err)
 			return
 		}
-		if err := d.sendFn(d.workerCtx, msg); err != nil {
+		if err := d.sendFn(d.workerCtx, msg.ChatID, msg.Text); err != nil {
 			d.logErr("send-telemetry: send failed: %v", err)
 		}
 		lastSent = time.Now()

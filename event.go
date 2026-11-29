@@ -17,6 +17,7 @@ const (
 
 // Event represents a telemetry notification payload accepted by /notify and emit.
 type Event struct {
+	Target    string    `json:"target,omitempty"`
 	Source    string    `json:"source,omitempty"`
 	Severity  string    `json:"severity,omitempty"`
 	Icon      string    `json:"icon,omitempty"`

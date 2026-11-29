@@ -21,7 +21,7 @@ func TestHandlerHealthz(t *testing.T) {
 	d := NewDispatcher(nil, 4, 0, func(string, ...any) {})
 	defer func() { _ = d.Close(context.Background()) }()
 
-	h := NewHandler(d)
+	h := NewHandler(d, "", nil)
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -38,7 +38,7 @@ func TestHandlerNotifyResponses(t *testing.T) {
 	t.Run("202 accepted", func(t *testing.T) {
 		d := NewDispatcher(nil, 8, 0, func(string, ...any) {})
 		defer func() { _ = d.Close(context.Background()) }()
-		h := NewHandler(d)
+		h := NewHandler(d, "", nil)
 
 		req := httptest.NewRequest(http.MethodPost, "/notify", strings.NewReader(`{"title":"Deploy ok","severity":"ok"}`))
 		rec := httptest.NewRecorder()
@@ -59,7 +59,7 @@ func TestHandlerNotifyResponses(t *testing.T) {
 	t.Run("400 invalid JSON or missing title", func(t *testing.T) {
 		d := NewDispatcher(nil, 8, 0, func(string, ...any) {})
 		defer func() { _ = d.Close(context.Background()) }()
-		h := NewHandler(d)
+		h := NewHandler(d, "", nil)
 
 		for _, body := range []string{`{invalid`, `{}`, `{"title":"a"}{"title":"b"}`} {
 			req := httptest.NewRequest(http.MethodPost, "/notify", strings.NewReader(body))
@@ -74,7 +74,7 @@ func TestHandlerNotifyResponses(t *testing.T) {
 	t.Run("413 body exceeds 64 KiB", func(t *testing.T) {
 		d := NewDispatcher(nil, 8, 0, func(string, ...any) {})
 		defer func() { _ = d.Close(context.Background()) }()
-		h := NewHandler(d)
+		h := NewHandler(d, "", nil)
 
 		huge := `{"title":"` + strings.Repeat("a", maxNotifyBodyBytes+100) + `"}`
 		req := httptest.NewRequest(http.MethodPost, "/notify", strings.NewReader(huge))
@@ -89,7 +89,7 @@ func TestHandlerNotifyResponses(t *testing.T) {
 	t.Run("429 queue full and 503 closed", func(t *testing.T) {
 		started := make(chan struct{})
 		release := make(chan struct{})
-		d := NewDispatcher(func(ctx context.Context, _ string) error {
+		d := NewDispatcher(func(ctx context.Context, _, _ string) error {
 			select {
 			case <-started:
 			default:
@@ -101,7 +101,7 @@ func TestHandlerNotifyResponses(t *testing.T) {
 			}
 			return nil
 		}, 1, 0, func(string, ...any) {})
-		h := NewHandler(d)
+		h := NewHandler(d, "", nil)
 
 		// First message gets picked up by worker; second fills the 1-slot queue
 		for range 2 {
@@ -131,6 +131,19 @@ func TestHandlerNotifyResponses(t *testing.T) {
 		h.ServeHTTP(rec503, req503)
 		if rec503.Code != http.StatusServiceUnavailable {
 			t.Fatalf("status = %d, want 503", rec503.Code)
+		}
+	})
+
+	t.Run("400 unknown target", func(t *testing.T) {
+		d := NewDispatcher(nil, 4, 0, func(string, ...any) {})
+		defer func() { _ = d.Close(context.Background()) }()
+		h := NewHandler(d, "-1001", map[string]string{"group-cctv": "-1002"})
+
+		req := httptest.NewRequest(http.MethodPost, "/notify", strings.NewReader(`{"target":"unknown-group","title":"Test"}`))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
 		}
 	})
 }
@@ -213,11 +226,13 @@ func TestListenUnixProtection(t *testing.T) {
 func TestEndToEndUnixAndLoopbackToMockTelegram(t *testing.T) {
 	var tgMu sync.Mutex
 	var delivered []string
+	var chatIDs []string
 	tgServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
 			t.Errorf("ParseForm: %v", err)
 		}
 		tgMu.Lock()
+		chatIDs = append(chatIDs, r.Form.Get("chat_id"))
 		delivered = append(delivered, r.Form.Get("text"))
 		tgMu.Unlock()
 		w.WriteHeader(http.StatusOK)
@@ -227,6 +242,7 @@ func TestEndToEndUnixAndLoopbackToMockTelegram(t *testing.T) {
 
 	t.Setenv("BOT_TOKEN", "e2e-token")
 	t.Setenv("CHAT_ID", "-10042")
+	t.Setenv("CHAT_TARGETS", "group-cctv=-10099")
 
 	sockPath := filepath.Join(t.TempDir(), "n.sock")
 	httpAddrCh := make(chan string, 1)
@@ -270,8 +286,8 @@ func TestEndToEndUnixAndLoopbackToMockTelegram(t *testing.T) {
 		t.Fatalf("unix /notify status = %d, want 202", resp1.StatusCode)
 	}
 
-	// 2. Send via loopback HTTP
-	resp2, err := http.Post(fmt.Sprintf("http://%s/notify", httpAddr), "application/json", strings.NewReader(`{"source":"falco","severity":"critical","title":"Loopback Alert"}`))
+	// 2. Send via loopback HTTP to named target group-cctv
+	resp2, err := http.Post(fmt.Sprintf("http://%s/notify", httpAddr), "application/json", strings.NewReader(`{"target":"group-cctv","source":"falco","severity":"critical","title":"Loopback Alert"}`))
 	if err != nil {
 		t.Fatalf("POST http /notify failed: %v", err)
 	}
@@ -294,6 +310,9 @@ func TestEndToEndUnixAndLoopbackToMockTelegram(t *testing.T) {
 	defer tgMu.Unlock()
 	if len(delivered) != 2 {
 		t.Fatalf("delivered = %d messages, want 2 (%v)", len(delivered), delivered)
+	}
+	if chatIDs[0] != "-10042" || chatIDs[1] != "-10099" {
+		t.Errorf("chatIDs = %v, want [-10042 -10099]", chatIDs)
 	}
 	joined := strings.Join(delivered, "\n")
 	if !strings.Contains(joined, "Unix Login") || !strings.Contains(joined, "Loopback Alert") {
