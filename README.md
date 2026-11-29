@@ -164,6 +164,8 @@ curl --unix-socket /run/send-telemetry/notify.sock http://localhost/healthz
 
 ## Referensi Flags & Konfigurasi
 
+> Semua flag memakai konvensi stdlib Go (`-flag`, dan `--flag` juga diterima saat dijalankan); jalankan `send-telemetry serve -h` atau `send-telemetry emit -h` untuk melihat contoh tiap flag.
+
 ### `send-telemetry serve`
 
 | Flag | Default | Keterangan |
@@ -205,13 +207,24 @@ curl --unix-socket /run/send-telemetry/notify.sock http://localhost/healthz
 ### Build & Verifikasi Lokal
 
 ```bash
-gofmt -l .
-go vet ./...
-go test -v -race ./...
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o send-telemetry .
+just check   # atau: gofmt -l . && go vet ./... && go test -v -race ./...
+just build   # atau: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o send-telemetry .
 ```
 
+Untuk melihat daftar recipe `just` lainnya (`dry-run`, `emit-test`, `clean`), jalankan `just --list`.
+
 ### Deploy Systemd (`bekal.id`)
+
+1. Buat group khusus `telemetry` agar producer non-root bisa menulis ke `/run/send-telemetry/notify.sock` (`0660`) **tanpa `sudo`** dan tanpa mengakses `/etc/ssh-telegram-alert.conf` (tetap `root`-only):
+
+```bash
+sudo groupadd --system telemetry
+sudo usermod -aG telemetry "$USER"   # ganti/ulangi untuk user/service lain yang diizinkan emit
+```
+
+> Logout lalu login ulang (atau jalankan `newgrp telemetry` di sesi aktif) agar keanggotaan group terbaca oleh shell. Service yang berjalan sebagai `root` (`ssh-notify`, `auditd`, `fail2ban`) otomatis tetap bisa mengakses socket tanpa perlu masuk ke group ini.
+
+2. Install binary dan aktifkan unit systemd ([deploy/send-telemetry.service](deploy/send-telemetry.service) sudah memakai `Group=telemetry`):
 
 ```bash
 sudo install -m 0755 send-telemetry /usr/local/bin/send-telemetry

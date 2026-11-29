@@ -15,8 +15,11 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan pr
 - CLI subcommand `serve` dan `emit` (terstruktur via flag, `-details-stdin`, `-raw-html`, `-json`, Unix socket atau `-endpoint` HTTP/HTTPS) di `main.go` beserta unit/integration test di `main_test.go`.
 - Template systemd unit di `deploy/send-telemetry.service` dengan `RuntimeDirectory=send-telemetry`, `Restart=always`, dan konfigurasi `/etc/ssh-telegram-alert.conf`.
 - Mengabaikan direktori editor `.vscode/` pada `.gitignore`.
+- Menambahkan `justfile` untuk task runner lokal (`fmt`, `fmt-check`, `vet`, `test`, `check`, `build`, `dry-run`, `emit-test`, `clean`).
 
 ### Changed
 - Mereset `main.go` placeholder untuk persiapan arsitektur subcommand `serve` dan `emit`.
 - Mengimplementasikan entrypoint CLI `main.go` dengan dispatch subcommand `serve` dan `emit`.
 - Melengkapi `README.md` dengan dokumentasi arsitektur, kontrak JSON, seluruh cara interaksi, integrasi 1 baris `ssh-notify`, panduan trial & error `-dry-run`, serta panduan deploy systemd.
+- Memperjelas output bantuan `-h` pada root command, `serve`, dan `emit` di `main.go` beserta contoh pemakaian pada setiap opsi flag.
+- Mengaktifkan `Group=telemetry` pada `deploy/send-telemetry.service` dan melengkapi panduan setup group `telemetry` non-root di `README.md`.

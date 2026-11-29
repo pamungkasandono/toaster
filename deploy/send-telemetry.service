@@ -7,8 +7,9 @@ Wants=network-online.target
 Type=simple
 RuntimeDirectory=send-telemetry
 RuntimeDirectoryMode=0750
-# Optional: set Group=adm (or dedicated group) so non-root producers can write to 0660 socket.
-# Group=adm
+# Dedicated least-privilege group for non-root producers (create via: sudo groupadd --system telemetry).
+# Keeps /etc/ssh-telegram-alert.conf root-only while allowing members of 'telemetry' to write to 0660 socket.
+Group=telemetry
 ExecStart=/usr/local/bin/send-telemetry serve -socket /run/send-telemetry/notify.sock -env-file /etc/ssh-telegram-alert.conf
 # To also enable loopback HTTP webhook for Falco/containers:
 # ExecStart=/usr/local/bin/send-telemetry serve -socket /run/send-telemetry/notify.sock -http 127.0.0.1:9911 -env-file /etc/ssh-telegram-alert.conf
