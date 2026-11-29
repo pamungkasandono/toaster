@@ -19,6 +19,8 @@ import (
 	"time"
 )
 
+var version = "0.0.1"
+
 type stringSliceFlag []string
 
 func (s *stringSliceFlag) String() string {
@@ -53,6 +55,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "-v", "--version", "version":
+		fmt.Fprintf(stdout, "send-telemetry %s\n", version)
+		return 0
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return 0
@@ -64,11 +69,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: send-telemetry <serve|emit> [flags]")
+	fmt.Fprintln(w, "Usage: send-telemetry <serve|emit|version> [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  serve    Run the Telegram notification daemon (Unix socket and/or loopback HTTP)")
 	fmt.Fprintln(w, "  emit     Send an event to a running 'serve' daemon")
+	fmt.Fprintln(w, "  version  Print version information (-v, --version)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Run 'send-telemetry <subcommand> -h' for all flags and examples.")
 	fmt.Fprintln(w, "")

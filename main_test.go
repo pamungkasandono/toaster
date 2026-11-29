@@ -275,3 +275,17 @@ func TestRunHelpOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestRunVersionOutput(t *testing.T) {
+	for _, arg := range []string{"-v", "--version", "version"} {
+		var outBuf, errBuf bytes.Buffer
+		code := run([]string{arg}, strings.NewReader(""), &outBuf, &errBuf)
+		if code != 0 {
+			t.Fatalf("%s exit code = %d, want 0", arg, code)
+		}
+		want := "send-telemetry " + version + "\n"
+		if outBuf.String() != want {
+			t.Errorf("%s output = %q, want %q", arg, outBuf.String(), want)
+		}
+	}
+}
