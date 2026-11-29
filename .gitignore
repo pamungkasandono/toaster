@@ -1,4 +1,5 @@
 /send-telemetry
 *.test
 *.out
+*.sock
 .env
