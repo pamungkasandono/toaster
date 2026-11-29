@@ -3,3 +3,4 @@
 *.out
 *.sock
 .env
+.vscode/

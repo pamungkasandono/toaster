@@ -13,7 +13,10 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan pr
 - Loader konfigurasi env file (`LoadEnvFile`, `ResolveTelegramConfig`), `TelegramSender` (retry `429` dengan `retry_after`, backoff `5xx`/network error, fail-fast `4xx`, redaksi token di error), serta `Dispatcher` (bounded queue, rate-limit pacing, dan drain saat shutdown) di `telegram.go`, lengkap dengan unit test di `telegram_test.go`.
 - HTTP/Unix socket server (`NewHandler`, `ListenUnix` dengan proteksi `os.Lstat`, `ListenLoopback`, `serveWithContext` dengan graceful shutdown) di `server.go` beserta integration test di `server_test.go`.
 - CLI subcommand `serve` dan `emit` (terstruktur via flag, `-details-stdin`, `-raw-html`, `-json`, Unix socket atau `-endpoint` HTTP/HTTPS) di `main.go` beserta unit/integration test di `main_test.go`.
+- Template systemd unit di `deploy/send-telemetry.service` dengan `RuntimeDirectory=send-telemetry`, `Restart=always`, dan konfigurasi `/etc/ssh-telegram-alert.conf`.
+- Mengabaikan direktori editor `.vscode/` pada `.gitignore`.
 
 ### Changed
 - Mereset `main.go` placeholder untuk persiapan arsitektur subcommand `serve` dan `emit`.
 - Mengimplementasikan entrypoint CLI `main.go` dengan dispatch subcommand `serve` dan `emit`.
+- Melengkapi `README.md` dengan dokumentasi arsitektur, kontrak JSON, seluruh cara interaksi, integrasi 1 baris `ssh-notify`, panduan trial & error `-dry-run`, serta panduan deploy systemd.
