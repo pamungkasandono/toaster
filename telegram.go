@@ -550,11 +550,11 @@ func (d *Dispatcher) run() {
 			return
 		}
 		if err := d.waitRateLimit(lastSent); err != nil {
-			d.logErr("send-telemetry: worker stopped while pacing: %v", err)
+			d.logErr("toaster: worker stopped while pacing: %v", err)
 			return
 		}
 		if err := d.sendFn(d.workerCtx, msg); err != nil {
-			d.logErr("send-telemetry: send failed: %v", err)
+			d.logErr("toaster: send failed: %v", err)
 		}
 		lastSent = time.Now()
 	}

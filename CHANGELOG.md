@@ -6,6 +6,9 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan pr
 
 ## [Unreleased]
 
+### Changed
+- **Renamed to `toaster`**: Renamed Go module, CLI binary (`toaster`), default Unix socket (`/run/toaster/notify.sock`), systemd unit (`deploy/toaster.service`), and system group (`toaster`) from `send-telemetry`.
+
 ## [0.0.1] - 2026-11-30
 
 ### Added

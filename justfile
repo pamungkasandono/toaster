@@ -1,4 +1,4 @@
-# Task runner untuk send-telemetry
+# Task runner untuk toaster
 
 default:
     @just --list
@@ -24,7 +24,7 @@ check: fmt-check vet test
 
 # Build static binary produksi
 build:
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o send-telemetry .
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o toaster .
 
 # Jalankan daemon lokal dalam mode -dry-run (tanpa token Telegram)
 dry-run:
@@ -34,6 +34,6 @@ dry-run:
 emit-test:
     go run . emit -socket /tmp/notify.sock -source just -severity info -title "Test event" -summary "Smoke test dari justfile"
 
-# Hapus binary dan socket lokal
+# Hapus binary, dist, dan socket lokal
 clean:
-    rm -f send-telemetry /tmp/notify.sock
+    rm -rf toaster dist /tmp/notify.sock

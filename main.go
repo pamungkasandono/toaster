@@ -67,7 +67,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case "-v", "--version", "version":
-		fmt.Fprintf(stdout, "send-telemetry %s\n", getVersion())
+		fmt.Fprintf(stdout, "toaster %s\n", getVersion())
 		return 0
 	case "-h", "--help", "help":
 		printUsage(stdout)
@@ -80,18 +80,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: send-telemetry <serve|emit|version> [flags]")
+	fmt.Fprintln(w, "Usage: toaster <serve|emit|version> [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  serve    Run the Telegram notification daemon (Unix socket and/or loopback HTTP)")
 	fmt.Fprintln(w, "  emit     Send an event to a running 'serve' daemon")
 	fmt.Fprintln(w, "  version  Print version information (-v, --version)")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Run 'send-telemetry <subcommand> -h' for all flags and examples.")
+	fmt.Fprintln(w, "Run 'toaster <subcommand> -h' for all flags and examples.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Quick start (local -dry-run without Telegram token):")
-	fmt.Fprintln(w, "  send-telemetry serve -socket /tmp/notify.sock -http 127.0.0.1:9911 -dry-run")
-	fmt.Fprintln(w, "  send-telemetry emit -socket /tmp/notify.sock -source test -severity ok -title \"Hello\"")
+	fmt.Fprintln(w, "  toaster serve -socket /tmp/notify.sock -http 127.0.0.1:9911 -dry-run")
+	fmt.Fprintln(w, "  toaster emit -socket /tmp/notify.sock -source test -severity ok -title \"Hello\"")
 }
 
 func parseFlagSet(fs *flag.FlagSet, args []string) (bool, error) {
@@ -106,7 +106,7 @@ func runServe(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	socket := fs.String("socket", "/run/send-telemetry/notify.sock", "Unix socket path; \"\" to disable, must match emit -socket (e.g. /tmp/notify.sock)")
+	socket := fs.String("socket", "/run/toaster/notify.sock", "Unix socket path; \"\" to disable, must match emit -socket (e.g. /tmp/notify.sock)")
 	httpAddr := fs.String("http", "", "Loopback HTTP listen address, loopback only (e.g. 127.0.0.1:9911 or [::1]:9911)")
 	envFile := fs.String("env-file", "/etc/ssh-telegram-alert.conf", "Env file with BOT_TOKEN & CHAT_ID; env vars take precedence (e.g. ./.env)")
 	rateLimit := fs.Duration("rate-limit", time.Second, "Minimum interval between Telegram API messages (e.g. 500ms, 2s)")
@@ -114,7 +114,7 @@ func runServe(args []string, stdout, stderr io.Writer) error {
 	dryRun := fs.Bool("dry-run", false, "Print rendered HTML to stdout instead of calling Telegram API, no token needed (e.g. -dry-run)")
 
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: send-telemetry serve [flags]")
+		fmt.Fprintln(stderr, "Usage: toaster serve [flags]")
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "Starts the centralized Telegram notification daemon.")
 		fmt.Fprintln(stderr, "Listens on -socket and/or -http, then delivers queued events with rate limiting.")
@@ -124,9 +124,9 @@ func runServe(args []string, stdout, stderr io.Writer) error {
 		fs.PrintDefaults()
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "Examples:")
-		fmt.Fprintln(stderr, "  send-telemetry serve -socket /tmp/notify.sock -dry-run")
-		fmt.Fprintln(stderr, "  send-telemetry serve -http 127.0.0.1:9911")
-		fmt.Fprintln(stderr, "  sudo send-telemetry serve")
+		fmt.Fprintln(stderr, "  toaster serve -socket /tmp/notify.sock -dry-run")
+		fmt.Fprintln(stderr, "  toaster serve -http 127.0.0.1:9911")
+		fmt.Fprintln(stderr, "  sudo toaster serve")
 	}
 
 	if help, err := parseFlagSet(fs, args); err != nil || help {
@@ -153,7 +153,7 @@ func runEmit(args []string, stdin io.Reader, stderr io.Writer) error {
 	fs := flag.NewFlagSet("emit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	socket := fs.String("socket", "/run/send-telemetry/notify.sock", "Daemon Unix socket path; must match serve -socket (e.g. /tmp/notify.sock)")
+	socket := fs.String("socket", "/run/toaster/notify.sock", "Daemon Unix socket path; must match serve -socket (e.g. /tmp/notify.sock)")
 	endpoint := fs.String("endpoint", os.Getenv("NOTIFY_ENDPOINT"), "HTTP(S) notify URL, overrides -socket (e.g. http://127.0.0.1:9911)")
 	timeout := fs.Duration("timeout", 5*time.Second, "HTTP request timeout (e.g. 10s)")
 	target := fs.String("target", "", "Target chat alias configured in serve CHAT_TARGETS; empty uses default CHAT_ID (e.g. group-cctv)")
@@ -175,7 +175,7 @@ func runEmit(args []string, stdin io.Reader, stderr io.Writer) error {
 	jsonMode := fs.Bool("json", false, "Read full Event JSON payload from stdin, exclusive with -raw-html/-details-stdin (e.g. echo '{\"title\":\"OK\"}' | ... -json)")
 
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: send-telemetry emit [flags]")
+		fmt.Fprintln(stderr, "Usage: toaster emit [flags]")
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "Sends an event to a running 'serve' daemon via Unix socket (-socket) or HTTP (-endpoint).")
 		fmt.Fprintln(stderr, "")
@@ -183,12 +183,12 @@ func runEmit(args []string, stdin io.Reader, stderr io.Writer) error {
 		fs.PrintDefaults()
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "Examples:")
-		fmt.Fprintln(stderr, "  send-telemetry emit -socket /tmp/notify.sock -source cron -severity ok -title \"Backup OK\"")
-		fmt.Fprintln(stderr, "  send-telemetry emit -target group-cctv -source cctv -severity warn -title \"Motion detected\"")
-		fmt.Fprintln(stderr, "  send-telemetry emit -file /tmp/snap.jpg -target group-cctv -title \"Snapshot CCTV\"")
-		fmt.Fprintln(stderr, "  send-telemetry emit -endpoint http://127.0.0.1:9911 -source falco -severity critical -title \"Alert\"")
-		fmt.Fprintln(stderr, "  printf '<b>Raw HTML</b>' | send-telemetry emit -socket /tmp/notify.sock -raw-html")
-		fmt.Fprintln(stderr, "  echo '{\"title\":\"JSON Event\",\"severity\":\"warn\"}' | send-telemetry emit -socket /tmp/notify.sock -json")
+		fmt.Fprintln(stderr, "  toaster emit -socket /tmp/notify.sock -source cron -severity ok -title \"Backup OK\"")
+		fmt.Fprintln(stderr, "  toaster emit -target group-cctv -source cctv -severity warn -title \"Motion detected\"")
+		fmt.Fprintln(stderr, "  toaster emit -file /tmp/snap.jpg -target group-cctv -title \"Snapshot CCTV\"")
+		fmt.Fprintln(stderr, "  toaster emit -endpoint http://127.0.0.1:9911 -source falco -severity critical -title \"Alert\"")
+		fmt.Fprintln(stderr, "  printf '<b>Raw HTML</b>' | toaster emit -socket /tmp/notify.sock -raw-html")
+		fmt.Fprintln(stderr, "  echo '{\"title\":\"JSON Event\",\"severity\":\"warn\"}' | toaster emit -socket /tmp/notify.sock -json")
 	}
 
 	if help, err := parseFlagSet(fs, args); err != nil || help {

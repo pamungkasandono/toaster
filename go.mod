@@ -1,3 +1,3 @@
-module send-telemetry
+module toaster
 
 go 1.26.3

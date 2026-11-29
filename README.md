@@ -1,6 +1,6 @@
-# send-telemetry
+# toaster
 
-Centralized event-driven Telegram notification daemon & CLI (Go `1.26.3`, stdlib-only, single static binary) untuk server `bekal.id`.
+Centralized event-driven Telegram notification daemon & CLI (Go `1.26.3`, stdlib-only, single static binary) untuk server Linux (`bekal.id`).
 
 ## Arsitektur & Alur Kerja
 
@@ -8,13 +8,13 @@ Centralized event-driven Telegram notification daemon & CLI (Go `1.26.3`, stdlib
 Producers (ssh-notify, auditd, fail2ban, Falco, cron)
    │  emit CLI / curl --unix-socket / loopback HTTP POST /notify
    ▼
-send-telemetry serve (single daemon)
+toaster serve (single daemon)
    ├─ Validasi & render HTML (FormatMessages, parity ssh-notify)
    ├─ Bounded queue (default 256, non-blocking 202 Accepted)
    └─ Worker rate-limited (default 1s/pesan) + retry 429 (retry_after) & 5xx
          │
          ▼  BOT_TOKEN & CHAT_ID hanya dibaca oleh daemon
-   Telegram Bot API (/sendMessage, parse_mode=HTML)
+   Telegram Bot API (/sendMessage, /sendPhoto, /sendVideo, /sendDocument)
 ```
 
 - **Pemisahan credential:** Producer tidak pernah menyimpan atau membaca `BOT_TOKEN` / `CHAT_ID` dan tidak memanggil API Telegram langsung.
@@ -53,7 +53,7 @@ go run . emit -socket /tmp/notify.sock \
 ### 1. CLI `emit` Terstruktur
 
 ```bash
-send-telemetry emit -socket /run/send-telemetry/notify.sock \
+toaster emit -socket /run/toaster/notify.sock \
   -source fail2ban -severity critical \
   -title "IP diblokir" \
   -meta "host: VM-41-38-ubuntu" \
@@ -65,7 +65,7 @@ send-telemetry emit -socket /run/send-telemetry/notify.sock \
 Untuk input detail yang panjang dari pipe, gunakan `-details-stdin`:
 
 ```bash
-tail -n 20 /var/log/auth.log | send-telemetry emit \
+tail -n 20 /var/log/auth.log | toaster emit \
   -source auditd -severity warn \
   -title "Aktivitas auth terbaru" \
   -section-title "LOG" -details-stdin
@@ -76,13 +76,13 @@ tail -n 20 /var/log/auth.log | send-telemetry emit \
 Ganti pemanggilan `curl` di fungsi `send()` pada `/usr/local/bin/ssh-notify` menjadi passthrough `-raw-html`:
 
 ```bash
-printf '%s' "$1" | /usr/local/bin/send-telemetry emit -raw-html
+printf '%s' "$1" | /usr/local/bin/toaster emit -raw-html
 ```
 
 ### 3. CLI `emit -json`
 
 ```bash
-cat <<'EOF' | send-telemetry emit -json
+cat <<'EOF' | toaster emit -json
 {
   "source": "backup",
   "severity": "ok",
@@ -98,7 +98,7 @@ EOF
 ### 4. `curl` ke Unix Socket
 
 ```bash
-curl --unix-socket /run/send-telemetry/notify.sock -X POST http://localhost/notify \
+curl --unix-socket /run/toaster/notify.sock -X POST http://localhost/notify \
   -H 'Content-Type: application/json' \
   -d '{"source":"fail2ban","severity":"critical","title":"IP diblokir","summary":"5x gagal login SSH","sections":[{"icon":"🚫","title":"DETAIL","lines":["ip: 203.0.113.10","jail: sshd"]}]}'
 ```
@@ -116,13 +116,13 @@ curl -X POST http://127.0.0.1:9911/notify \
 CLI `emit` juga bisa diarahkan ke endpoint HTTP melalui flag `-endpoint` atau environment variable `NOTIFY_ENDPOINT`:
 
 ```bash
-NOTIFY_ENDPOINT=http://127.0.0.1:9911 send-telemetry emit -source cron -severity ok -title "Job selesai"
+NOTIFY_ENDPOINT=http://127.0.0.1:9911 toaster emit -source cron -severity ok -title "Job selesai"
 ```
 
 ### 6. Health Check
 
 ```bash
-curl --unix-socket /run/send-telemetry/notify.sock http://localhost/healthz
+curl --unix-socket /run/toaster/notify.sock http://localhost/healthz
 # Output: ok
 ```
 
@@ -168,26 +168,26 @@ curl --unix-socket /run/send-telemetry/notify.sock http://localhost/healthz
 
 ## Referensi Flags & Konfigurasi
 
-> Semua flag memakai konvensi stdlib Go (`-flag`, dan `--flag` juga diterima saat dijalankan); jalankan `send-telemetry serve -h` atau `send-telemetry emit -h` untuk melihat contoh tiap flag.
+> Semua flag memakai konvensi stdlib Go (`-flag`, dan `--flag` juga diterima saat dijalankan); jalankan `toaster serve -h` atau `toaster emit -h` untuk melihat contoh tiap flag.
 
-### `send-telemetry serve`
+### `toaster serve`
 
 | Flag | Default | Keterangan |
 |---|---|---|
-| `-socket` | `/run/send-telemetry/notify.sock` | Path Unix socket (kosongkan jika hanya memakai `-http`) |
+| `-socket` | `/run/toaster/notify.sock` | Path Unix socket (kosongkan jika hanya memakai `-http`) |
 | `-http` | `""` | Loopback HTTP listen address (contoh `127.0.0.1:9911`) |
 | `-env-file` | `/etc/ssh-telegram-alert.conf` | File env berisi `BOT_TOKEN` dan `CHAT_ID` |
 | `-rate-limit` | `1s` | Jeda minimum antar pengiriman ke Telegram |
 | `-queue-size` | `256` | Kapasitas antrean bounded |
 | `-dry-run` | `false` | Cetak HTML ke `stdout` tanpa memanggil API Telegram |
 
-**Prioritas credential & multi-target:** Environment variable `BOT_TOKEN`, `CHAT_ID`, dan `CHAT_TARGETS` diprioritaskan di atas `-env-file`. Untuk routing ke beberapa grup/bot chat tanpa menyentuh `/etc/ssh-telegram-alert.conf`, set `CHAT_TARGETS="group-cctv=-1002222222,chatbot-bekal=-1003333333"` (bisa di `Environment=` pada [send-telemetry.service](deploy/send-telemetry.service) atau langsung sebagai env var saat menjalankan `serve`).
+**Prioritas credential & multi-target:** Environment variable `BOT_TOKEN`, `CHAT_ID`, dan `CHAT_TARGETS` diprioritaskan di atas `-env-file`. Untuk routing ke beberapa grup/bot chat tanpa menyentuh `/etc/ssh-telegram-alert.conf`, set `CHAT_TARGETS="group-cctv=-1002222222,chatbot-bekal=-1003333333"` (bisa di `Environment=` pada [toaster.service](deploy/toaster.service) atau langsung sebagai env var saat menjalankan `serve`).
 
-### `send-telemetry emit`
+### `toaster emit`
 
 | Flag | Default | Keterangan |
 |---|---|---|
-| `-socket` | `/run/send-telemetry/notify.sock` | Path Unix socket daemon |
+| `-socket` | `/run/toaster/notify.sock` | Path Unix socket daemon |
 | `-endpoint` | `NOTIFY_ENDPOINT` | URL HTTP(S) `/notify` (menggantikan `-socket` jika diisi) |
 | `-timeout` | `5s` | Timeout request HTTP |
 | `-target` | `""` | Alias target chat dari `CHAT_TARGETS` (contoh `group-cctv`) |
@@ -214,28 +214,28 @@ curl --unix-socket /run/send-telemetry/notify.sock http://localhost/healthz
 
 ```bash
 just check   # atau: gofmt -l . && go vet ./... && go test -v -race ./...
-just build   # atau: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o send-telemetry .
+just build   # atau: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o toaster .
 ```
 
 Untuk melihat daftar recipe `just` lainnya (`dry-run`, `emit-test`, `clean`), jalankan `just --list`.
 
 ### Deploy Systemd (`bekal.id`)
 
-1. Buat group khusus `telemetry` agar producer non-root bisa menulis ke `/run/send-telemetry/notify.sock` (`0660`) **tanpa `sudo`** dan tanpa mengakses `/etc/ssh-telegram-alert.conf` (tetap `root`-only):
+1. Buat group khusus `toaster` agar producer non-root bisa menulis ke `/run/toaster/notify.sock` (`0660`) **tanpa `sudo`** dan tanpa mengakses `/etc/ssh-telegram-alert.conf` (tetap `root`-only):
 
 ```bash
-sudo groupadd --system telemetry
-sudo usermod -aG telemetry "$USER"   # ganti/ulangi untuk user/service lain yang diizinkan emit
+sudo groupadd --system toaster
+sudo usermod -aG toaster "$USER"   # ganti/ulangi untuk user/service lain yang diizinkan emit
 ```
 
-> Logout lalu login ulang (atau jalankan `newgrp telemetry` di sesi aktif) agar keanggotaan group terbaca oleh shell. Service yang berjalan sebagai `root` (`ssh-notify`, `auditd`, `fail2ban`) otomatis tetap bisa mengakses socket tanpa perlu masuk ke group ini.
+> Logout lalu login ulang (atau jalankan `newgrp toaster` di sesi aktif) agar keanggotaan group terbaca oleh shell. Service yang berjalan sebagai `root` (`ssh-notify`, `auditd`, `fail2ban`) otomatis tetap bisa mengakses socket tanpa perlu masuk ke group ini.
 
-2. Install binary dan aktifkan unit systemd ([deploy/send-telemetry.service](deploy/send-telemetry.service) sudah memakai `Group=telemetry`):
+2. Install binary dan aktifkan unit systemd ([deploy/toaster.service](deploy/toaster.service) sudah memakai `Group=toaster`):
 
 ```bash
-sudo install -m 0755 send-telemetry /usr/local/bin/send-telemetry
-sudo cp deploy/send-telemetry.service /etc/systemd/system/send-telemetry.service
+sudo install -m 0755 toaster /usr/local/bin/toaster
+sudo cp deploy/toaster.service /etc/systemd/system/toaster.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now send-telemetry
-sudo systemctl status send-telemetry
+sudo systemctl enable --now toaster
+sudo systemctl status toaster
 ```

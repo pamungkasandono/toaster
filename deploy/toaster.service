@@ -5,16 +5,16 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-RuntimeDirectory=send-telemetry
+RuntimeDirectory=toaster
 RuntimeDirectoryMode=0750
-# Dedicated least-privilege group for non-root producers (create via: sudo groupadd --system telemetry).
-# Keeps /etc/ssh-telegram-alert.conf root-only while allowing members of 'telemetry' to write to 0660 socket.
-Group=telemetry
+# Dedicated least-privilege group for non-root producers (create via: sudo groupadd --system toaster).
+# Keeps /etc/ssh-telegram-alert.conf root-only while allowing members of 'toaster' to write to 0660 socket.
+Group=toaster
 # Optional non-secret alias-to-chat_id mapping for multi-chat routing via emit -target / Event.target:
 # Environment="CHAT_TARGETS=group-cctv=-1002222222,chatbot-bekal=-1003333333"
-ExecStart=/usr/local/bin/send-telemetry serve -socket /run/send-telemetry/notify.sock -env-file /etc/ssh-telegram-alert.conf
+ExecStart=/usr/local/bin/toaster serve -socket /run/toaster/notify.sock -env-file /etc/ssh-telegram-alert.conf
 # To also enable loopback HTTP webhook for Falco/containers:
-# ExecStart=/usr/local/bin/send-telemetry serve -socket /run/send-telemetry/notify.sock -http 127.0.0.1:9911 -env-file /etc/ssh-telegram-alert.conf
+# ExecStart=/usr/local/bin/toaster serve -socket /run/toaster/notify.sock -http 127.0.0.1:9911 -env-file /etc/ssh-telegram-alert.conf
 Restart=always
 RestartSec=3
 TimeoutStopSec=20

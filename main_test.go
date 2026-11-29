@@ -292,7 +292,7 @@ func TestRunVersionOutput(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("%s exit code = %d, want 0", arg, code)
 		}
-		want := "send-telemetry " + wantVer + "\n"
+		want := "toaster " + wantVer + "\n"
 		if outBuf.String() != want {
 			t.Errorf("%s output = %q, want %q", arg, outBuf.String(), want)
 		}

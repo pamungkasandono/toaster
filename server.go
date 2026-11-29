@@ -378,14 +378,14 @@ func shutdownServerAndDrain(srv *http.Server, wg *sync.WaitGroup, dispatcher *Di
 	shutCtx, cancelShut := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelShut()
 	if err := srv.Shutdown(shutCtx); err != nil {
-		logErr("send-telemetry: http shutdown error: %v", err)
+		logErr("toaster: http shutdown error: %v", err)
 	}
 	wg.Wait()
 
 	drainCtx, cancelDrain := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelDrain()
 	if err := dispatcher.Close(drainCtx); err != nil {
-		logErr("send-telemetry: dispatcher drain error: %v", err)
+		logErr("toaster: dispatcher drain error: %v", err)
 	}
 
 	if strings.TrimSpace(socketPath) != "" {
