@@ -256,6 +256,7 @@ func TestRunHelpOutput(t *testing.T) {
 		{name: "top-level -h", args: []string{"-h"}, useStdout: true, want: "Quick start"},
 		{name: "serve -h", args: []string{"serve", "-h"}, want: "Examples:"},
 		{name: "emit -h", args: []string{"emit", "-h"}, want: "Examples:"},
+		{name: "update -h", args: []string{"update", "-h"}, want: "Examples:"},
 	}
 
 	for _, tc := range cases {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	_ "embed"
@@ -66,6 +67,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "update":
+		if err := runUpdate(args[1:], stdin, stdout, stderr); err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		return 0
 	case "-v", "--version", "version":
 		fmt.Fprintf(stdout, "toaster %s\n", getVersion())
 		return 0
@@ -80,11 +87,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: toaster <serve|emit|version> [flags]")
+	fmt.Fprintln(w, "Usage: toaster <serve|emit|update|version> [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  serve    Run the Telegram notification daemon (Unix socket and/or loopback HTTP)")
 	fmt.Fprintln(w, "  emit     Send an event to a running 'serve' daemon")
+	fmt.Fprintln(w, "  update   Check GitHub Releases and upgrade toaster")
 	fmt.Fprintln(w, "  version  Print version information (-v, --version)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Run 'toaster <subcommand> -h' for all flags and examples.")
@@ -418,4 +426,109 @@ func buildNotifyClient(endpoint, socketPath string, timeout time.Duration) (*htt
 		},
 	}
 	return &http.Client{Transport: tr, Timeout: timeout}, "http://localhost/notify", tr.CloseIdleConnections, nil
+}
+
+func runUpdate(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("update", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	checkOnly := fs.Bool("check", false, "Check for updates and print changelog without installing (e.g. -check)")
+	yes := fs.Bool("y", false, "Upgrade immediately without confirmation prompt (e.g. -y)")
+	noRestart := fs.Bool("no-restart", false, "Skip automatic systemctl restart toaster after upgrading (e.g. -no-restart)")
+	repo := fs.String("repo", githubRepo, "GitHub owner/repo to check for releases (e.g. pamungkasandono/toaster)")
+	timeout := fs.Duration("timeout", 30*time.Second, "Network request timeout (e.g. 60s)")
+
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: toaster update [flags]")
+		fmt.Fprintln(stderr, "")
+		fmt.Fprintln(stderr, "Checks GitHub Releases for a newer version, displays release notes, and upgrades the binary safely.")
+		fmt.Fprintln(stderr, "")
+		fmt.Fprintln(stderr, "Flags:")
+		fs.PrintDefaults()
+		fmt.Fprintln(stderr, "")
+		fmt.Fprintln(stderr, "Examples:")
+		fmt.Fprintln(stderr, "  toaster update -check")
+		fmt.Fprintln(stderr, "  sudo toaster update")
+		fmt.Fprintln(stderr, "  sudo toaster update -y")
+		fmt.Fprintln(stderr, "  sudo toaster update -y -no-restart")
+	}
+
+	if help, err := parseFlagSet(fs, args); err != nil || help {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+	if *timeout <= 0 {
+		return errors.New("timeout must be positive")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+
+	client := &updaterClient{
+		Repo:       *repo,
+		HTTPClient: &http.Client{Timeout: *timeout},
+	}
+
+	fmt.Fprintln(stdout, "Checking GitHub Releases for updates...")
+	info, err := client.fetchLatestRelease(ctx)
+	if err != nil {
+		return err
+	}
+
+	currRaw := getVersion()
+	latestClean := strings.TrimPrefix(strings.TrimSpace(info.TagName), "v")
+	if !isNewerVersion(currRaw, latestClean) {
+		fmt.Fprintf(stdout, "✓ toaster is up to date (version %s)\n", currRaw)
+		return nil
+	}
+
+	fmt.Fprintf(stdout, "\nUpdate available: %s -> %s\n", currRaw, latestClean)
+	if notes := client.fetchMultiVersionChangelog(ctx, currRaw, latestClean, info.Body); notes != "" {
+		fmt.Fprintf(stdout, "\nChangelog:\n%s\n", notes)
+	}
+	if info.HTMLURL != "" {
+		fmt.Fprintf(stdout, "\nRelease page: %s\n", info.HTMLURL)
+	}
+	if *checkOnly {
+		return nil
+	}
+	if !*yes && !promptYesNo(stdin, stdout, "\nUpgrade now? [y/N]: ") {
+		fmt.Fprintln(stdout, "Upgrade canceled.")
+		return nil
+	}
+
+	exePath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate current executable: %w", err)
+	}
+	if err := downloadAndUpgrade(ctx, client, info.TagName, exePath); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "✓ Upgraded toaster to %s\n", latestClean)
+
+	if *noRestart {
+		return nil
+	}
+	return restartSystemdIfActive(ctx, stdout)
+}
+
+func isNewerVersion(currRaw, latestRaw string) bool {
+	currVer, okCurr := parseSemver(currRaw)
+	latestVer, okLatest := parseSemver(latestRaw)
+	if !okCurr || !okLatest {
+		return strings.TrimPrefix(latestRaw, "v") != strings.TrimPrefix(currRaw, "v")
+	}
+	return compareSemver(latestVer, currVer) > 0
+}
+
+func promptYesNo(stdin io.Reader, stdout io.Writer, prompt string) bool {
+	fmt.Fprint(stdout, prompt)
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	if err != nil && line == "" {
+		return false
+	}
+	ans := strings.ToLower(strings.TrimSpace(line))
+	return ans == "y" || ans == "yes"
 }
