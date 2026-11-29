@@ -1,0 +1,429 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const defaultTelegramBaseURL = "https://api.telegram.org"
+
+var (
+	// ErrQueueFull indicates the bounded notification queue cannot accept all messages.
+	ErrQueueFull = errors.New("notification queue is full")
+	// ErrDispatcherClosed indicates the dispatcher is shutting down or already closed.
+	ErrDispatcherClosed = errors.New("dispatcher is closed")
+)
+
+// LoadEnvFile parses KEY=VALUE pairs from a shell-style environment file.
+func LoadEnvFile(path string) (map[string]string, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("env file path is empty")
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open env file %q: %w", path, err)
+	}
+	defer f.Close()
+
+	vars := make(map[string]string)
+	scanner := bufio.NewScanner(f)
+	for lineNum := 1; scanner.Scan(); lineNum++ {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = trimExportPrefix(line)
+		key, rawVal, ok := strings.Cut(line, "=")
+		if !ok {
+			return nil, fmt.Errorf("invalid env line %d in %q: missing '='", lineNum, path)
+		}
+		key = strings.TrimSpace(key)
+		if key == "" {
+			return nil, fmt.Errorf("invalid env line %d in %q: empty key", lineNum, path)
+		}
+		vars[key] = parseEnvValue(rawVal)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read env file %q: %w", path, err)
+	}
+	return vars, nil
+}
+
+func trimExportPrefix(line string) string {
+	if strings.HasPrefix(line, "export ") || strings.HasPrefix(line, "export\t") {
+		return strings.TrimSpace(line[len("export"):])
+	}
+	return line
+}
+
+func parseEnvValue(raw string) string {
+	val := strings.TrimSpace(raw)
+	if unquoted, ok := unquoteEnv(val, '"'); ok {
+		return unquoted
+	}
+	if unquoted, ok := unquoteEnv(val, '\''); ok {
+		return unquoted
+	}
+	if idx := strings.Index(val, " #"); idx >= 0 {
+		val = strings.TrimSpace(val[:idx])
+	}
+	if idx := strings.Index(val, "\t#"); idx >= 0 {
+		val = strings.TrimSpace(val[:idx])
+	}
+	return val
+}
+
+func unquoteEnv(val string, quote byte) (string, bool) {
+	if len(val) < 2 || val[0] != quote {
+		return "", false
+	}
+	end := strings.IndexByte(val[1:], quote)
+	if end < 0 {
+		return "", false
+	}
+	rest := strings.TrimSpace(val[end+2:])
+	if rest != "" && !strings.HasPrefix(rest, "#") {
+		return "", false
+	}
+	return val[1 : end+1], true
+}
+
+// ResolveTelegramConfig resolves BOT_TOKEN and CHAT_ID from env vars first, then envFile.
+func ResolveTelegramConfig(envFile string) (token, chatID string, err error) {
+	token = strings.TrimSpace(os.Getenv("BOT_TOKEN"))
+	chatID = strings.TrimSpace(os.Getenv("CHAT_ID"))
+	if token != "" && chatID != "" {
+		return token, chatID, nil
+	}
+	if strings.TrimSpace(envFile) == "" {
+		return validateTelegramCreds(token, chatID)
+	}
+
+	vars, err := LoadEnvFile(envFile)
+	if err != nil {
+		return "", "", err
+	}
+	if token == "" {
+		token = strings.TrimSpace(vars["BOT_TOKEN"])
+	}
+	if chatID == "" {
+		chatID = strings.TrimSpace(vars["CHAT_ID"])
+	}
+	return validateTelegramCreds(token, chatID)
+}
+
+func validateTelegramCreds(token, chatID string) (string, string, error) {
+	if token == "" {
+		return "", "", errors.New("BOT_TOKEN is required (set BOT_TOKEN or configure -env-file)")
+	}
+	if chatID == "" {
+		return "", "", errors.New("CHAT_ID is required (set CHAT_ID or configure -env-file)")
+	}
+	return token, chatID, nil
+}
+
+// TelegramSender sends formatted HTML messages to the Telegram Bot API with retry support.
+type TelegramSender struct {
+	BaseURL    string
+	BotToken   string
+	ChatID     string
+	Client     *http.Client
+	MaxRetries int
+	RetryDelay time.Duration
+}
+
+type telegramAPIResponse struct {
+	OK          bool   `json:"ok"`
+	Description string `json:"description"`
+	Parameters  struct {
+		RetryAfter int `json:"retry_after"`
+	} `json:"parameters"`
+}
+
+type redactedErr struct {
+	msg   string
+	cause error
+}
+
+func (e redactedErr) Error() string { return e.msg }
+func (e redactedErr) Unwrap() error { return e.cause }
+
+// Send posts an HTML message to Telegram, retrying on 429 and 5xx/network failures.
+func (s *TelegramSender) Send(ctx context.Context, htmlText string) error {
+	if strings.TrimSpace(s.BotToken) == "" {
+		return errors.New("telegram bot token is required")
+	}
+	if strings.TrimSpace(s.ChatID) == "" {
+		return errors.New("telegram chat_id is required")
+	}
+	if htmlText == "" {
+		return errors.New("telegram message text is required")
+	}
+
+	baseURL := strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = defaultTelegramBaseURL
+	}
+	client := s.Client
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	maxRetries := s.MaxRetries
+	if maxRetries <= 0 {
+		maxRetries = 3
+	}
+	retryDelay := s.RetryDelay
+	if retryDelay <= 0 {
+		retryDelay = time.Second
+	}
+
+	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", baseURL, s.BotToken)
+	form := url.Values{
+		"chat_id":                  {s.ChatID},
+		"parse_mode":               {"HTML"},
+		"disable_web_page_preview": {"true"},
+		"text":                     {htmlText},
+	}.Encode()
+
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		err, retryAfter, retryable := s.sendOnce(ctx, client, endpoint, form)
+		if err == nil {
+			return nil
+		}
+		if !retryable || attempt == maxRetries {
+			return s.redactError(err)
+		}
+		wait := retryDelay << attempt
+		if retryAfter > 0 {
+			wait = retryAfter
+		}
+		if sleepErr := sleepCtx(ctx, wait); sleepErr != nil {
+			return s.redactError(sleepErr)
+		}
+	}
+	return nil
+}
+
+func (s *TelegramSender) sendOnce(ctx context.Context, client *http.Client, endpoint, form string) (error, time.Duration, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form))
+	if err != nil {
+		return fmt.Errorf("build telegram request: %w", err), 0, false
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := client.Do(req)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err, 0, false
+	}
+	if err != nil {
+		return fmt.Errorf("telegram request failed: %w", err), 0, true
+	}
+	defer resp.Body.Close()
+
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	var apiResp telegramAPIResponse
+	hasJSON := json.Unmarshal(body, &apiResp) == nil
+
+	if resp.StatusCode == http.StatusTooManyRequests {
+		wait := parseRetryAfter(apiResp, resp.Header.Get("Retry-After"))
+		return fmt.Errorf("telegram rate limited (429): %s", describeAPIError(apiResp, body)), wait, true
+	}
+	if resp.StatusCode >= 500 {
+		return fmt.Errorf("telegram server error (%s): %s", resp.Status, describeAPIError(apiResp, body)), 0, true
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("telegram client error (%s): %s", resp.Status, describeAPIError(apiResp, body)), 0, false
+	}
+	if hasJSON && !apiResp.OK {
+		return fmt.Errorf("telegram rejected message: %s", describeAPIError(apiResp, body)), 0, false
+	}
+	if readErr != nil {
+		return fmt.Errorf("read telegram response: %w", readErr), 0, false
+	}
+	return nil, 0, false
+}
+
+func (s *TelegramSender) redactError(err error) error {
+	if err == nil || s.BotToken == "" {
+		return err
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, s.BotToken) {
+		return err
+	}
+	return redactedErr{
+		msg:   strings.ReplaceAll(msg, s.BotToken, "[REDACTED]"),
+		cause: err,
+	}
+}
+
+func parseRetryAfter(apiResp telegramAPIResponse, header string) time.Duration {
+	if apiResp.Parameters.RetryAfter > 0 {
+		return time.Duration(apiResp.Parameters.RetryAfter) * time.Second
+	}
+	if sec, err := strconv.Atoi(strings.TrimSpace(header)); err == nil && sec > 0 {
+		return time.Duration(sec) * time.Second
+	}
+	return 0
+}
+
+func describeAPIError(apiResp telegramAPIResponse, body []byte) string {
+	if strings.TrimSpace(apiResp.Description) != "" {
+		return strings.TrimSpace(apiResp.Description)
+	}
+	return strings.TrimSpace(string(body))
+}
+
+func dryRunSend(w io.Writer) func(context.Context, string) error {
+	return func(_ context.Context, htmlText string) error {
+		_, err := fmt.Fprintf(w, "%s\n\n-----\n", htmlText)
+		return err
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// Dispatcher queues formatted messages and delivers them asynchronously with rate-limit pacing.
+type Dispatcher struct {
+	mu           sync.Mutex
+	closed       bool
+	queue        chan string
+	rateLimit    time.Duration
+	sendFn       func(context.Context, string) error
+	logErr       func(string, ...any)
+	workerCtx    context.Context
+	workerCancel context.CancelFunc
+	done         chan struct{}
+}
+
+// NewDispatcher creates a bounded queue Dispatcher and starts its background worker.
+func NewDispatcher(sendFn func(context.Context, string) error, queueSize int, rateLimit time.Duration, logErr func(string, ...any)) *Dispatcher {
+	if queueSize <= 0 {
+		queueSize = 256
+	}
+	if rateLimit < 0 {
+		rateLimit = 0
+	}
+	if logErr == nil {
+		logErr = log.Printf
+	}
+	if sendFn == nil {
+		sendFn = func(context.Context, string) error { return nil }
+	}
+
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	d := &Dispatcher{
+		queue:        make(chan string, queueSize),
+		rateLimit:    rateLimit,
+		sendFn:       sendFn,
+		logErr:       logErr,
+		workerCtx:    workerCtx,
+		workerCancel: workerCancel,
+		done:         make(chan struct{}),
+	}
+	go d.run()
+	return d
+}
+
+// Enqueue adds all messages atomically into the queue without blocking.
+func (d *Dispatcher) Enqueue(msgs []string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.closed {
+		return ErrDispatcherClosed
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	if len(d.queue)+len(msgs) > cap(d.queue) {
+		return ErrQueueFull
+	}
+	for _, msg := range msgs {
+		d.queue <- msg
+	}
+	return nil
+}
+
+func (d *Dispatcher) run() {
+	defer close(d.done)
+
+	var lastSent time.Time
+	for msg := range d.queue {
+		if d.workerCtx.Err() != nil {
+			return
+		}
+		if err := d.waitRateLimit(lastSent); err != nil {
+			d.logErr("send-telemetry: worker stopped while pacing: %v", err)
+			return
+		}
+		if err := d.sendFn(d.workerCtx, msg); err != nil {
+			d.logErr("send-telemetry: send failed: %v", err)
+		}
+		lastSent = time.Now()
+	}
+}
+
+func (d *Dispatcher) waitRateLimit(lastSent time.Time) error {
+	if d.rateLimit <= 0 || lastSent.IsZero() {
+		return nil
+	}
+	wait := d.rateLimit - time.Since(lastSent)
+	if wait <= 0 {
+		return nil
+	}
+	return sleepCtx(d.workerCtx, wait)
+}
+
+// Close closes the queue and waits for queued messages to drain until ctx expires.
+func (d *Dispatcher) Close(ctx context.Context) error {
+	d.mu.Lock()
+	if !d.closed {
+		d.closed = true
+		close(d.queue)
+	}
+	d.mu.Unlock()
+
+	select {
+	case <-d.done:
+		d.workerCancel()
+		return nil
+	default:
+	}
+
+	select {
+	case <-d.done:
+		d.workerCancel()
+		return nil
+	case <-ctx.Done():
+		d.workerCancel()
+		<-d.done
+		return ctx.Err()
+	}
+}

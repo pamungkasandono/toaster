@@ -10,6 +10,7 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan pr
 - Baseline project Go stdlib-only (`go 1.26.3`), rencana implementasi di `PLAN.md`, dan `CHANGELOG.md`.
 - Menambahkan pola `*.sock` pada `.gitignore`.
 - Kontrak `Event` & `Section` serta `FormatMessages` di `event.go` dengan paritas format `ssh-notify` (severity icons, HTML escaping, `<blockquote>` vs `<blockquote expandable>`, pemotongan 3000 byte aman UTF-8/HTML entity, pemecahan pesan >3900 rune, dan mode passthrough `raw_html`), lengkap dengan unit test di `event_test.go`.
+- Loader konfigurasi env file (`LoadEnvFile`, `ResolveTelegramConfig`), `TelegramSender` (retry `429` dengan `retry_after`, backoff `5xx`/network error, fail-fast `4xx`, redaksi token di error), serta `Dispatcher` (bounded queue, rate-limit pacing, dan drain saat shutdown) di `telegram.go`, lengkap dengan unit test di `telegram_test.go`.
 
 ### Changed
 - Mereset `main.go` placeholder untuk persiapan arsitektur subcommand `serve` dan `emit`.
