@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.jpg" alt="toaster banner" width="600" />
+</p>
+
 # toaster
 
 A lightweight, event-driven notification daemon and CLI for Linux servers. Built with pure Go (`1.26.3`, zero external dependencies) as a single static binary.
