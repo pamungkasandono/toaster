@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-30
+
 ### Added
 - **GitHub Release Packaging & Installer**: Added `deploy/install.sh` (supports both offline tarballs and one-line GitHub Release installs with SHA-256 verification and safe systemd unit preservation), `just package` / `just release` tasks, and `.github/workflows/release.yml` for `linux/amd64` and `linux/arm64`.
 - **Self-Updater (`toaster update`)**: Added `update` command with 3-tier GitHub release lookup (API, web redirect, and `git ls-remote` fallback), multi-version changelog display, SHA-256 verification, atomic binary replacement, and optional `systemd` service restart.
