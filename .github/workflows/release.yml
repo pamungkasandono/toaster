@@ -44,8 +44,9 @@ jobs:
             mkdir -p "${stage}/deploy"
             cp deploy/toaster.service "${stage}/deploy/toaster.service"
             cp deploy/install.sh "${stage}/deploy/install.sh"
-            chmod 0755 "${stage}/toaster" "${stage}/deploy/install.sh"
-            tar -C "$stage" -czf "dist/toaster-linux-${arch}.tar.gz" toaster deploy/toaster.service deploy/install.sh
+            cp deploy/uninstall.sh "${stage}/deploy/uninstall.sh"
+            chmod 0755 "${stage}/toaster" "${stage}/deploy/install.sh" "${stage}/deploy/uninstall.sh"
+            tar -C "$stage" -czf "dist/toaster-linux-${arch}.tar.gz" toaster deploy/toaster.service deploy/install.sh deploy/uninstall.sh
             rm -rf "$stage"
           done
           (cd dist && sha256sum toaster-linux-*.tar.gz > checksums.txt)

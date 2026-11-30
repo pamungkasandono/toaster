@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Uninstall Script (`deploy/uninstall.sh`)**: Added standalone `uninstall.sh` to stop/disable `toaster.service`, remove the binary and unit file cleanly, and optionally remove the `toaster` group (`--purge`) while keeping `/etc/ssh-telegram-alert.conf` intact.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

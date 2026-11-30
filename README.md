@@ -66,6 +66,14 @@ Then start the service:
 sudo systemctl enable --now toaster
 ```
 
+### Uninstall
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pamungkasandono/toaster/main/deploy/uninstall.sh | sudo bash
+```
+
+Or from an extracted tarball: `sudo ./deploy/uninstall.sh` (pass `--purge` to also remove the `toaster` system group; `/etc/ssh-telegram-alert.conf` is always kept intact).
+
 ---
 
 ## Try It Locally Without a Token (`-dry-run`)
